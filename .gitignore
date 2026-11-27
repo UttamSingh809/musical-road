@@ -1,0 +1,26 @@
+# Local agent overrides
+CLAUDE.local.md
+
+# Local raw audio — never committed
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+basedpyright/
+
+# Build
+dist/
+build/
+*.egg-info/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local outputs
+out/
+*.local.json
