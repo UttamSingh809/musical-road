@@ -1,0 +1,53 @@
+[project]
+name = "audio-musical-road"
+version = "0.1.0"
+description = "Deterministic geometry compiler for musical road grooves"
+readme = "README.md"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+    "pydantic>=2.7",
+    "numpy>=1.26",
+    "typer>=0.12",
+    "click>=8.5.1",
+]
+license = {text = "TBD"}
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6",
+    "ruff>=0.5",
+    "basedpyright>=1.1",
+]
+
+[project.scripts]
+road = "audio_musical_road.cli:app"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.11"
+
+[tool.pytest.ini_options]
+addopts = "-q"
+markers = [
+    "slow: marks tests as slow",
+]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "typer>=0.12",
+]
+
+[tool.uv]
+package = true
