@@ -11,7 +11,9 @@ Format: Keep a Changelog. Versioning: SemVer.
 - `ARCHITECTURE.md`, `SPEC.md`, `SECURITY.md`, `TASKS.md`.
 
 ### Physics
-- (nothing yet)
+- Added `physics/calibration.py`: `CalibrationParameters` model and `DEFAULT_CALIBRATION_FACTOR = 1.0`.
+- Added `physics/frequency.py`: `frequency_to_spacing`, `spacing_to_frequency`, `repetition_distance_m` with `InfeasibleFrequencyError` for `v/f <= w`.
+- Added `physics/duration.py`: `duration_to_length` (L = v·d).
 
 ### Calibration
 - (nothing yet)
