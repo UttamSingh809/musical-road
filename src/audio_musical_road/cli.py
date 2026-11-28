@@ -3,6 +3,12 @@ from __future__ import annotations
 import typer
 
 from audio_musical_road import __version__
+from audio_musical_road.constraints import (
+    DesignParameters,
+    OptimizeStatus,
+    check_layout,
+    optimize,
+)
 from audio_musical_road.errors import InfeasibleFrequencyError, NoteTooShortError
 from audio_musical_road.export.chainage_csv import write_chainage_csv
 from audio_musical_road.geometry.layout import compile_layout
@@ -118,12 +124,30 @@ def compile_cmd(
         typer.echo("Hint: try --speed-kmh higher or lengthen the offending note", err=True)
         raise typer.Exit(code=1) from None
     except InfeasibleFrequencyError as e:
-        # The error message doesn't include note_id, but we can try to identify it
         typer.echo(f"InfeasibleFrequencyError: {e}", err=True)
         raise typer.Exit(code=1) from None
     except Exception as e:
         typer.echo(f"Compilation error: {e}", err=True)
         raise typer.Exit(code=1) from None
+
+    # Run constraint checker
+    params = DesignParameters(
+        target_speed_m_s=speed_m_s,
+        groove_width_m=groove_width_m,
+        groove_depth_m=depth_m,
+        road_length_budget_m=None,
+    )
+    report = check_layout(layout, params, melody)
+
+    # Handle hard failures
+    if not report.passed:
+        for failure in report.hard_failures:
+            typer.echo(f"HARD  {failure.rule_name}: {failure.message}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Handle warnings
+    for warning in report.warnings:
+        typer.echo(f"WARN  {warning.rule_name}: {warning.message}", err=True)
 
     # Write chainage.csv
     output_dir = Path(out)
@@ -148,4 +172,113 @@ def compile_cmd(
     typer.echo(f"min/max spacing:     {min(spacings):.6f} / {max(spacings):.6f} m")
     typer.echo(f"min/max frequency:   {min(frequencies):.3f} / {max(frequencies):.3f} Hz")
     typer.echo(f"min/max repetition:  {min(repetitions):.6f} / {max(repetitions):.6f} m")
+    typer.echo(
+        f"constraints:         {len(report.hard_failures)} hard, {len(report.warnings)} soft"
+    )
     typer.echo(f"chainage sha256:     {hash_val}")
+
+
+@app.command(name="optimize")
+def optimize_cmd(
+    melody_path: str,
+    speed_kmh: float = typer.Option(..., "--speed-kmh", help="Vehicle speed in km/h"),
+    width_mm: float = typer.Option(..., "--width-mm", help="Groove width in mm"),
+    depth_mm: float = typer.Option(..., "--depth-mm", help="Groove depth in mm"),
+    calibration_factor: float = typer.Option(
+        DEFAULT_CALIBRATION_FACTOR, "--calibration-factor", help="Calibration factor k"
+    ),
+    budget_m: float = typer.Option(None, "--budget-m", help="Road length budget in metres"),
+    out: str = typer.Option(..., "--out", help="Output directory"),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
+) -> None:
+    """Optimize a melody to satisfy constraints and write output files.
+
+    Args:
+        melody_path: Path to melody file (.csv or .json).
+        speed_kmh: Vehicle speed in km/h.
+        width_mm: Groove width in mm.
+        depth_mm: Groove depth in mm.
+        calibration_factor: Dimensionless calibration factor k (default 1.0).
+        budget_m: Road length budget in metres (optional).
+        out: Output directory.
+        force: Overwrite existing files if present.
+    """
+    import json
+    from pathlib import Path
+
+    # Read melody
+    try:
+        melody = read_melody(Path(melody_path))
+    except ValueError as e:
+        typer.echo(f"Melody error: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Convert to SI
+    speed_m_s = kmh_to_m_s(speed_kmh)
+    groove_width_m = mm_to_m(width_mm)
+    depth_m = mm_to_m(depth_mm)
+
+    # Build design parameters
+    params = DesignParameters(
+        target_speed_m_s=speed_m_s,
+        groove_width_m=groove_width_m,
+        groove_depth_m=depth_m,
+        road_length_budget_m=budget_m,
+    )
+
+    # Run optimizer
+    try:
+        result = optimize(melody, params, max_iterations=100)
+    except Exception as e:
+        typer.echo(f"Optimization error: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Handle result based on status
+    if result.status == OptimizeStatus.OK:
+        typer.echo("already feasible")
+        raise typer.Exit(code=0)
+
+    elif result.status == OptimizeStatus.OPTIMIZED:
+        # Print transformation log table
+        typer.echo("transformations:")
+        for entry in result.log.entries:
+            orig = entry.original_value if entry.original_value is not None else "-"
+            new = entry.new_value if entry.new_value is not None else "-"
+            typer.echo(
+                f"  {entry.transform_type:15s} {entry.event_id:10s} "
+                f"{entry.parameter:12s} {orig} -> {new}  ({entry.reason})"
+            )
+
+        # Write outputs
+        output_dir = Path(out)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        chainage_path = output_dir / "chainage.csv"
+        try:
+            assert result.layout is not None
+            hash_val = write_chainage_csv(result.layout, chainage_path, overwrite=force)
+        except FileExistsError:
+            typer.echo(f"File exists: {chainage_path} (use --force to overwrite)", err=True)
+            raise typer.Exit(code=1) from None
+
+        # Write transformations.json
+        trans_path = output_dir / "transformations.json"
+        try:
+            trans_path.write_text(json.dumps(result.log.to_dict(), indent=2), encoding="utf-8")
+        except FileExistsError:
+            typer.echo(f"File exists: {trans_path} (use --force to overwrite)", err=True)
+            raise typer.Exit(code=1) from None
+
+        typer.echo(f"chainage sha256:     {hash_val}")
+        raise typer.Exit(code=0)
+
+    elif result.status == OptimizeStatus.NEEDS_SPEED_CHANGE:
+        typer.echo(f"cannot make feasible at current speed: {result.recommendation}", err=True)
+        raise typer.Exit(code=2)
+
+    else:  # INFEASIBLE
+        typer.echo("cannot make feasible", err=True)
+        if result.layout is not None and result.melody is not None:
+            for failure in check_layout(result.layout, params, result.melody).hard_failures:
+                typer.echo(f"  HARD  {failure.rule_name}: {failure.message}", err=True)
+        raise typer.Exit(code=1)

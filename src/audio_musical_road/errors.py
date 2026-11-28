@@ -107,6 +107,14 @@ class ReproducibilityError(MusicalRoadError):
         )
 
 
+class UnresolvableError(MusicalRoadError):
+    """Raised when the optimizer cannot proceed due to malformed inputs."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(f"Unresolvable: {reason}")
+
+
 __all__ = [
     "BudgetExceededError",
     "ConstraintViolationError",
@@ -116,4 +124,5 @@ __all__ = [
     "ReproducibilityError",
     "TranscriptionConfidenceError",
     "UnitMismatchError",
+    "UnresolvableError",
 ]
