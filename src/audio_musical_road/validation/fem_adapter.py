@@ -190,7 +190,7 @@ def fem_packet_to_abaqus_input(packet: FEMPacket) -> str:
         "",
         "** Geometry (periodic unit cell: one groove + spacing)",
         f"** Cell width = groove_width + groove_spacing = "
-            f"{packet.groove_width_m + packet.groove_spacing_m:.6f} m",
+        f"{packet.groove_width_m + packet.groove_spacing_m:.6f} m",
         "*Part, name=Pavement",
         "*Node",
         "1, 0.0, 0.0",

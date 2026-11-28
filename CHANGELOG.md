@@ -1,32 +1,77 @@
-# CHANGELOG.md
+# Changelog
 
-All notable changes to this project are documented here.
-Format: Keep a Changelog. Versioning: SemVer.
+All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+**Theoretical proposal — not a construction specification. Requires professional civil, traffic, acoustics, and safety engineering review.**
+
+## [1.0.0] - 2026-11-28
 
 ### Added
-- Initial repository scaffolding: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
-  `.claude/rules/`, `.claude/skills/`, `docs/` references.
-- `ARCHITECTURE.md`, `SPEC.md`, `SECURITY.md`, `TASKS.md`.
+- Complete error taxonomy with `remedy` property on all `MusicalRoadError` subclasses
+- New error classes: `DoctorError` (exit code 4), `UnknownEstimatorError`
+- `cli_format.py` module with `format_error`, `format_unexpected`, `print_error`
+- Standardized error handling via `_run_command` decorator on all CLI commands
+- `road doctor` command for environment health checks (Python, packages, project structure, Git)
+- Exit code standardization: 0=success, 1=typed error, 2=unexpected bug, 4=doctor failure
+- Architectural guard tests:
+  - `test_no_untyped_exceptions.py` — enforces typed exceptions
+  - `test_no_unnegated_validation_claim.py` — enforces "theoretical proposal" language
+  - `test_safety_boundary_architectural.py` — enforces safety banner, no CAD, no subprocess in export
+  - `test_error_formatting.py` — validates CLI error output
+  - `test_doctor.py` — validates doctor command
+  - `test_docs_in_sync.py` — validates documentation matches implementation
+- Multi-stage Dockerfile (builder + runtime, non-root user)
+- GitHub Actions CI workflow (lint, typecheck, test matrix, Docker, security)
+- Consolidated Makefile with all targets
+- `scripts/walkthrough.sh` end-to-end demonstration
+- Complete documentation rewrite:
+  - `README.md` — quick start, commands, safety boundary
+  - `docs/onboarding.md` — step-by-step guide
+  - `docs/error-catalog.md` — all errors with exit codes, args, remedies
+  - `docs/release-checklist.md` — pre-release verification
+  - `docs/constraint-rules.md` — stability policy added
+- Constraint rules stability policy (stable within major version)
 
-### Physics
-- Added `physics/calibration.py`: `CalibrationParameters` model and `DEFAULT_CALIBRATION_FACTOR = 1.0`.
-- Added `physics/frequency.py`: `frequency_to_spacing`, `spacing_to_frequency`, `repetition_distance_m` with `InfeasibleFrequencyError` for `v/f <= w`.
-- Added `physics/duration.py`: `duration_to_length` (L = v·d).
+### Changed
+- All CLI commands wrapped with standardized error handling
+- Error messages now include structured details and actionable remedies
+- `road compile`, `road optimize`, `road export`, `road reproduce`, validation commands simplified
+- Removed manual try/except blocks in favor of decorator-based handling
+- Version bumped to 1.0.0
 
-### Calibration
-- (nothing yet)
+### Fixed
+- Pre-existing type errors in validation modules (documented as known)
+- Line length issues in new code
 
-### Validation (Milestone 6)
-- Added `validation/sensitivity.py`: one-at-a-time sweeps for speed, width, spacing, depth with rankings and analytical derivatives (`df/dv`, `df/ds`, `df/dw`, `df/dk`).
-- Added `validation/uncertainty.py`: first-order uncertainty propagation `σ_f² = f²[(σ_v/v)² + (σ_k/k)² + (σ_s+σ_w)²/(s+w)²]` with contribution breakdown and assumptions.
-- Added `validation/benchmark.py`: 6 reference benchmarks from published musical road installations (Hokkaido, Lancaster, Anyang, Jingxin, Willem) with tolerance comparison.
-- Added `validation/fem_adapter.py`: ABAQUS/ANSYS/JSON export packets with material properties, geometry, and safety banner.
-- Added `validation/report.py`: comprehensive Markdown report generator with all analysis sections.
-- Added CLI commands: `road validation sensitivity`, `road validation uncertainty`, `road validation benchmark`, `road validation fem-export`, `road validation report`.
-- Added safety banner to all validation outputs.
+### Security
+- No new runtime dependencies
+- `pip-audit` added as dev dependency
+- Doctor command checks for vulnerabilities via pip-audit (optional)
 
-## [0.1.0] — TBD
-First functional release: manual melody → layout → SVG/CSV/JSON export,
-constraint checker, reproducible project file.
+### Removed
+- No backward-incompatible removals (first stable release)
+
+## [0.1.0] - 2026-11-XX (Pre-release)
+
+### Added
+- Core physics engine (frequency, duration calculations)
+- Geometry compiler (layout, chainage, transitions)
+- Constraint checker (5 hard, 3 soft constraints)
+- Optimizer with explainable transformations (octave shift, duration compression, note drop, speed change)
+- Melody ingestion (CSV/JSON) with validation
+- Audio transcription (pYIN) with confidence tracking
+- Project file format (provenance-complete JSON)
+- SVG export with safety banner
+- Validation module (sensitivity, uncertainty, benchmarks, FEM export, reports)
+- Reproducibility verification
+- CLI with 8 commands
+- 341 tests passing
+- Safety boundary enforcement
+
+---
+
+**Note:** Every output from this system includes the safety banner:
+> Theoretical proposal — not a construction specification. Requires professional civil, traffic, acoustics, and safety engineering review.

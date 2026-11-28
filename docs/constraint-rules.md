@@ -2,6 +2,18 @@
 
 This document enumerates every hard and soft constraint enforced by the layout checker. Each rule has a unique identifier, a source reference, and a deterministic implementation in `constraints/rules.py`.
 
+## Stability Policy
+
+**Constraint rules are stable within a major version.** Once released in v1.0.0:
+
+- Rule IDs (HC01, SC01, etc.) will not change
+- Rule semantics (condition, severity) will not change
+- New rules may be added in minor versions (v1.1, v1.2)
+- Rule removal or behavior change requires major version (v2.0)
+- Threshold values are fixed per version; calibration updates create new rule IDs
+
+This ensures that a project.json validated against v1.0.0 constraints will produce the same pass/fail results when re-validated with the same version.
+
 ## Hard Constraints (Fail → block export)
 
 | ID | Name | Condition | Source |

@@ -1,22 +1,20 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from pathlib import Path
 
 import typer
 
 from audio_musical_road import __version__
+from audio_musical_road.cli_format import print_error
 from audio_musical_road.constraints import (
     DesignParameters,
     OptimizeStatus,
     check_layout,
     optimize,
 )
-from audio_musical_road.errors import (
-    InfeasibleFrequencyError,
-    MissingFileError,
-    NoteTooShortError,
-    ReproducibilityError,
-)
+from audio_musical_road.errors import DoctorError
 from audio_musical_road.export import render_svg, write_chainage_csv
 from audio_musical_road.geometry.layout import compile_layout
 from audio_musical_road.melody.ingest import read_melody
@@ -42,12 +40,28 @@ app = typer.Typer(
 )
 
 
+def _run_command(func):
+    """Decorator to wrap CLI commands with standardized error handling."""
+
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except typer.Exit:
+            raise
+        except Exception as e:
+            exit_code = print_error(e, verbose=False)
+            raise typer.Exit(code=exit_code) from None
+
+    return wrapper
+
+
 @app.callback()
 def main() -> None:
     """Audio-to-Musical-Road Engineering System."""
     pass
 
 
+@_run_command
 @app.command(name="version")
 def version_cmd() -> None:
     """Print version and safety banner."""
@@ -55,10 +69,184 @@ def version_cmd() -> None:
     typer.echo(get_safety_banner())
 
 
+@_run_command
+@app.command(name="doctor")
+def doctor_cmd(
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed output"),
+    fix: bool = typer.Option(False, "--fix", help="Attempt to auto-fix issues (not implemented)"),
+) -> None:
+    """Run environment health checks.
+
+    Checks Python version, required packages, optional packages, and project structure.
+
+    Args:
+        verbose: Show detailed output for each check.
+        fix: Attempt to auto-fix issues (not implemented in v1.0.0).
+    """
+    import sys
+
+    checks_passed = 0
+    checks_failed = 0
+    checks_warned = 0
+
+    def check(
+        name: str,
+        condition: bool,
+        message: str = "",
+        remedy: str = "",
+        warning: bool = False,
+    ) -> None:
+        nonlocal checks_passed, checks_failed, checks_warned
+        if condition:
+            if verbose:
+                typer.echo(f"  [PASS] {name}")
+            checks_passed += 1
+        else:
+            if warning:
+                typer.echo(f"  [WARN] {name}: {message}", err=True)
+                if remedy:
+                    typer.echo(f"         Remedy: {remedy}", err=True)
+                checks_warned += 1
+            else:
+                typer.echo(f"  [FAIL] {name}: {message}", err=True)
+                if remedy:
+                    typer.echo(f"         Remedy: {remedy}", err=True)
+                checks_failed += 1
+
+    # Python version check
+    py_version = sys.version_info
+    check(
+        "Python version >= 3.11",
+        py_version >= (3, 11),
+        f"Found Python {py_version.major}.{py_version.minor}.{py_version.micro}",
+        "Upgrade to Python 3.11 or later",
+    )
+
+    # Required packages
+    required_packages = [
+        ("numpy", "numpy"),
+        ("scipy", "scipy"),
+        ("librosa", "librosa"),
+        ("pydantic", "pydantic"),
+        ("matplotlib", "matplotlib"),
+        ("svgwrite", "svgwrite"),
+        ("typer", "typer"),
+        ("ruff", "ruff"),
+        ("basedpyright", "basedpyright"),
+    ]
+
+    for display_name, import_name in required_packages:
+        try:
+            mod = __import__(import_name)
+            ver = getattr(mod, "__version__", "unknown")
+            check(f"Required: {display_name}", True, f"v{ver}")
+        except ImportError:
+            check(
+                f"Required: {display_name}",
+                False,
+                "Not installed",
+                f"Install with: uv add {import_name}",
+            )
+
+    # Optional packages
+    optional_packages = [
+        ("pYIN (librosa)", "librosa"),
+        ("pytest", "pytest"),
+        ("hypothesis", "hypothesis"),
+        ("pip-audit", "pip_audit"),
+    ]
+
+    for display_name, import_name in optional_packages:
+        try:
+            mod = __import__(import_name)
+            ver = getattr(mod, "__version__", "unknown")
+            check(f"Optional: {display_name}", True, f"v{ver}", warning=True)
+        except ImportError:
+            check(
+                f"Optional: {display_name}",
+                False,
+                "Not installed",
+                f"Install with: uv add {import_name}",
+                warning=True,
+            )
+
+    # Project structure checks
+    project_root = Path.cwd()
+    check(
+        "pyproject.toml exists",
+        (project_root / "pyproject.toml").exists(),
+        "Run from project root",
+        "Change to the project root directory",
+    )
+    check(
+        "src/ directory exists",
+        (project_root / "src").exists(),
+        "Source directory missing",
+        "Ensure you are in the project root",
+    )
+    check(
+        "tests/ directory exists",
+        (project_root / "tests").exists(),
+        "Tests directory missing",
+        "Ensure you are in the project root",
+    )
+
+    # Git check
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode == 0:
+            if result.stdout.strip():
+                check(
+                    "Git working tree clean",
+                    False,
+                    f"Uncommitted changes: {result.stdout.strip()[:100]}",
+                    "Commit or stash changes before release",
+                    warning=True,
+                )
+            else:
+                check("Git working tree clean", True)
+        else:
+            check(
+                "Git repository",
+                False,
+                "Not a git repo or git not available",
+                "Initialize git repository",
+                warning=True,
+            )
+    except (subprocess.SubprocessError, FileNotFoundError):
+        check(
+            "Git available",
+            False,
+            "git command not found",
+            "Install git",
+            warning=True,
+        )
+
+    # Summary
+    typer.echo("")
+    typer.echo(f"Results: {checks_passed} passed, {checks_warned} warnings, {checks_failed} failed")
+
+    if checks_failed > 0:
+        raise DoctorError(
+            "environment",
+            f"{checks_failed} environment check(s) failed",
+            "Fix the failed checks above. Run with --verbose for details.",
+        )
+
+    typer.echo("")
+    typer.echo(get_safety_banner())
+
+
 melody_app = typer.Typer(name="melody", help="Melody validation and inspection")
 app.add_typer(melody_app)
 
 
+@_run_command
 @melody_app.command(name="validate")
 def melody_validate(path: str) -> None:
     """Validate a melody file (CSV or JSON) and print a summary.
@@ -69,11 +257,7 @@ def melody_validate(path: str) -> None:
     from pathlib import Path
 
     melody_path = Path(path)
-    try:
-        melody = read_melody(melody_path)
-    except ValueError as e:
-        typer.echo(f"Validation error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(melody_path)
 
     total_duration = melody.events[-1].start_time_s + melody.events[-1].duration_s
     pitches = [e.pitch_hz for e in melody.events]
@@ -92,6 +276,7 @@ def melody_validate(path: str) -> None:
     typer.echo(f"warning count: {warning_count}")
 
 
+@_run_command
 @app.command(name="compile")
 def compile_cmd(
     melody_path: str,
@@ -131,36 +316,21 @@ def compile_cmd(
         raise typer.Exit(code=1)
 
     # Read melody
-    try:
-        melody = read_melody(Path(melody_path))
-    except ValueError as e:
-        typer.echo(f"Melody error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(Path(melody_path))
 
     # Convert to SI
     speed_m_s = kmh_to_m_s(speed_kmh)
     groove_width_m = mm_to_m(width_mm)
     depth_m = mm_to_m(depth_mm)
 
-    # Compile layout
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=speed_m_s,
-            groove_width_m=groove_width_m,
-            depth_m=depth_m,
-            calibration_factor=calibration_factor,
-        )
-    except NoteTooShortError as e:
-        typer.echo(f"NoteTooShortError: {e}", err=True)
-        typer.echo("Hint: try --speed-kmh higher or lengthen the offending note", err=True)
-        raise typer.Exit(code=1) from None
-    except InfeasibleFrequencyError as e:
-        typer.echo(f"InfeasibleFrequencyError: {e}", err=True)
-        raise typer.Exit(code=1) from None
-    except Exception as e:
-        typer.echo(f"Compilation error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    # Compile layout - exceptions handled by decorator
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=speed_m_s,
+        groove_width_m=groove_width_m,
+        depth_m=depth_m,
+        calibration_factor=calibration_factor,
+    )
 
     # Run constraint checker
     params = DesignParameters(
@@ -175,7 +345,7 @@ def compile_cmd(
     if not report.passed:
         for failure in report.hard_failures:
             typer.echo(f"HARD  {failure.rule_name}: {failure.message}", err=True)
-        raise typer.Exit(code=1) from None
+        raise typer.Exit(code=1)
 
     # Handle warnings
     for warning in report.warnings:
@@ -186,11 +356,7 @@ def compile_cmd(
     output_dir.mkdir(parents=True, exist_ok=True)
     chainage_path = output_dir / "chainage.csv"
 
-    try:
-        hash_val = write_chainage_csv(layout, chainage_path, overwrite=force)
-    except FileExistsError:
-        typer.echo(f"File exists: {chainage_path} (use --force to overwrite)", err=True)
-        raise typer.Exit(code=1) from None
+    hash_val = write_chainage_csv(layout, chainage_path, overwrite=force)
 
     # If project_out is set, build and write project.json
     project = None
@@ -227,44 +393,29 @@ def compile_cmd(
         # Estimator track is None for manual
         estimator_track = None
 
-        try:
-            project = build_project(
-                source_path=project_source_path,
-                melody=melody,
-                confirmation=None,  # manual source
-                design_parameters=params,
-                calibration=calibration,
-                layout=layout,
-                checker_report=report,
-                transformation_log=transformation_log,
-                geometry_path=chainage_path,
-                estimator_track=estimator_track,
-                output_dir=project_out_dir,
-            )
-        except Exception as e:
-            typer.echo(f"Project build error: {e}", err=True)
-            raise typer.Exit(code=1) from None
+        project = build_project(
+            source_path=project_source_path,
+            melody=melody,
+            confirmation=None,  # manual source
+            design_parameters=params,
+            calibration=calibration,
+            layout=layout,
+            checker_report=report,
+            transformation_log=transformation_log,
+            geometry_path=chainage_path,
+            estimator_track=estimator_track,
+            output_dir=project_out_dir,
+        )
 
         # Write project.json
         project_json_path = project_out_dir / "project.json"
-        try:
-            save_project(project, project_json_path)
-        except Exception as e:
-            typer.echo(f"Failed to write project.json: {e}", err=True)
-            raise typer.Exit(code=1) from None
+        save_project(project, project_json_path)
 
         # Render SVG if requested
         if svg is not None:
             svg_path = Path(svg)
-            try:
-                svg_hash = render_svg(layout, project, svg_path, overwrite=force)
-                typer.echo(f"SVG rendered: {svg_path} (sha256: {svg_hash})")
-            except FileExistsError:
-                typer.echo(f"File exists: {svg_path} (use --force to overwrite)", err=True)
-                raise typer.Exit(code=1) from None
-            except Exception as e:
-                typer.echo(f"SVG render error: {e}", err=True)
-                raise typer.Exit(code=1) from None
+            svg_hash = render_svg(layout, project, svg_path, overwrite=force)
+            typer.echo(f"SVG rendered: {svg_path} (sha256: {svg_hash})")
 
     # Print summary
     _ = sum(len(s.grooves) for s in layout.segments)
@@ -287,6 +438,7 @@ def compile_cmd(
     typer.echo(get_safety_banner(), err=True)
 
 
+@_run_command
 @app.command(name="optimize")
 def optimize_cmd(
     melody_path: str,
@@ -315,11 +467,7 @@ def optimize_cmd(
     from pathlib import Path
 
     # Read melody
-    try:
-        melody = read_melody(Path(melody_path))
-    except ValueError as e:
-        typer.echo(f"Melody error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(Path(melody_path))
 
     # Convert to SI
     speed_m_s = kmh_to_m_s(speed_kmh)
@@ -334,12 +482,8 @@ def optimize_cmd(
         road_length_budget_m=budget_m,
     )
 
-    # Run optimizer
-    try:
-        result = optimize(melody, params, max_iterations=100)
-    except Exception as e:
-        typer.echo(f"Optimization error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    # Run optimizer - exceptions handled by decorator
+    result = optimize(melody, params, max_iterations=100)
 
     # Handle result based on status
     if result.status == OptimizeStatus.OK:
@@ -362,20 +506,12 @@ def optimize_cmd(
         output_dir.mkdir(parents=True, exist_ok=True)
 
         chainage_path = output_dir / "chainage.csv"
-        try:
-            assert result.layout is not None
-            hash_val = write_chainage_csv(result.layout, chainage_path, overwrite=force)
-        except FileExistsError:
-            typer.echo(f"File exists: {chainage_path} (use --force to overwrite)", err=True)
-            raise typer.Exit(code=1) from None
+        assert result.layout is not None
+        hash_val = write_chainage_csv(result.layout, chainage_path, overwrite=force)
 
         # Write transformations.json
         trans_path = output_dir / "transformations.json"
-        try:
-            trans_path.write_text(json.dumps(result.log.to_dict(), indent=2), encoding="utf-8")
-        except FileExistsError:
-            typer.echo(f"File exists: {trans_path} (use --force to overwrite)", err=True)
-            raise typer.Exit(code=1) from None
+        trans_path.write_text(json.dumps(result.log.to_dict(), indent=2), encoding="utf-8")
 
         typer.echo(f"chainage sha256:     {hash_val}")
         raise typer.Exit(code=0)
@@ -392,6 +528,7 @@ def optimize_cmd(
         raise typer.Exit(code=1)
 
 
+@_run_command
 @app.command(name="export")
 def export_cmd(
     project_path: str,
@@ -416,12 +553,8 @@ def export_cmd(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    # Load project
-    try:
-        project = load_project(project_file)
-    except Exception as e:
-        typer.echo(f"Failed to load project: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    # Load project - exceptions handled by decorator
+    project = load_project(project_file)
 
     # Check if project has geometry data
     if not project.geometry_path:
@@ -435,11 +568,7 @@ def export_cmd(
         typer.echo(f"Source melody not found: {source_path}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        melody = read_melody(source_path)
-    except Exception as e:
-        typer.echo(f"Failed to read melody: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(source_path)
 
     # Recompile layout from project parameters
     calibration = CalibrationParameters(
@@ -448,35 +577,25 @@ def export_cmd(
         notes=project.calibration.notes,
     )
 
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=project.design_parameters.target_speed_m_s,
-            groove_width_m=project.design_parameters.groove_width_m,
-            depth_m=project.design_parameters.groove_depth_m,
-            calibration_factor=calibration.factor,
-        )
-    except Exception as e:
-        typer.echo(f"Layout compilation failed: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=project.design_parameters.target_speed_m_s,
+        groove_width_m=project.design_parameters.groove_width_m,
+        depth_m=project.design_parameters.groove_depth_m,
+        calibration_factor=calibration.factor,
+    )
 
     # Render SVG
     output_dir = Path(out)
     output_dir.mkdir(parents=True, exist_ok=True)
     svg_path = output_dir / "layout.svg"
 
-    try:
-        svg_hash = render_svg(layout, project, svg_path, overwrite=force)
-    except FileExistsError:
-        typer.echo(f"File exists: {svg_path} (use --force to overwrite)", err=True)
-        raise typer.Exit(code=1) from None
-    except Exception as e:
-        typer.echo(f"SVG render error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    svg_hash = render_svg(layout, project, svg_path, overwrite=force)
 
     typer.echo(f"exported {svg_path} (sha256 {svg_hash})")
 
 
+@_run_command
 @app.command(name="reproduce")
 def reproduce_cmd(
     project_path: str,
@@ -497,14 +616,8 @@ def reproduce_cmd(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        result = reproduce(project_file, strict=True)
-    except (ReproducibilityError, MissingFileError) as e:
-        typer.echo(f"Reproducibility error: {e}", err=True)
-        raise typer.Exit(code=1) from None
-    except Exception as e:
-        typer.echo(f"Reproduce error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    # Reproduce - exceptions handled by decorator
+    result = reproduce(project_file, strict=True)
 
     if report:
         # Print as JSON
@@ -535,6 +648,7 @@ validation_app = typer.Typer(name="validation", help="Validation analyses")
 app.add_typer(validation_app)
 
 
+@_run_command
 @validation_app.command(name="sensitivity")
 def validation_sensitivity(
     project_path: str = typer.Argument(..., help="Path to project.json"),
@@ -555,11 +669,7 @@ def validation_sensitivity(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        project = load_project(project_file)
-    except Exception as e:
-        typer.echo(f"Failed to load project: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    project = load_project(project_file)
 
     # Reconstruct melody from source
     project_dir = project_file.parent
@@ -568,11 +678,7 @@ def validation_sensitivity(
         typer.echo(f"Source melody not found: {source_path}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        melody = read_melody(source_path)
-    except Exception as e:
-        typer.echo(f"Failed to read melody: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(source_path)
 
     # Recompile layout from project parameters
     from audio_musical_road.physics.calibration import CalibrationParameters
@@ -583,17 +689,13 @@ def validation_sensitivity(
         notes=project.calibration.notes,
     )
 
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=project.design_parameters.target_speed_m_s,
-            groove_width_m=project.design_parameters.groove_width_m,
-            depth_m=project.design_parameters.groove_depth_m,
-            calibration_factor=calibration.factor,
-        )
-    except Exception as e:
-        typer.echo(f"Layout compilation failed: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=project.design_parameters.target_speed_m_s,
+        groove_width_m=project.design_parameters.groove_width_m,
+        depth_m=project.design_parameters.groove_depth_m,
+        calibration_factor=calibration.factor,
+    )
 
     # Run sensitivity analysis for each segment
     from audio_musical_road.validation import (
@@ -661,6 +763,7 @@ def validation_sensitivity(
     typer.echo("\n" + get_safety_banner())
 
 
+@_run_command
 @validation_app.command(name="uncertainty")
 def validation_uncertainty(
     project_path: str = typer.Argument(..., help="Path to project.json"),
@@ -691,11 +794,7 @@ def validation_uncertainty(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        project = load_project(project_file)
-    except Exception as e:
-        typer.echo(f"Failed to load project: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    project = load_project(project_file)
 
     # Reconstruct melody from source
     project_dir = project_file.parent
@@ -704,11 +803,7 @@ def validation_uncertainty(
         typer.echo(f"Source melody not found: {source_path}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        melody = read_melody(source_path)
-    except Exception as e:
-        typer.echo(f"Failed to read melody: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(source_path)
 
     # Recompile layout
     from audio_musical_road.physics.calibration import CalibrationParameters
@@ -719,17 +814,13 @@ def validation_uncertainty(
         notes=project.calibration.notes,
     )
 
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=project.design_parameters.target_speed_m_s,
-            groove_width_m=project.design_parameters.groove_width_m,
-            depth_m=project.design_parameters.groove_depth_m,
-            calibration_factor=calibration.factor,
-        )
-    except Exception as e:
-        typer.echo(f"Layout compilation failed: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=project.design_parameters.target_speed_m_s,
+        groove_width_m=project.design_parameters.groove_width_m,
+        depth_m=project.design_parameters.groove_depth_m,
+        calibration_factor=calibration.factor,
+    )
 
     # Convert sigmas to SI
     sigma_speed_m_s = kmh_to_m_s(sigma_speed_kmh)
@@ -772,6 +863,7 @@ def validation_uncertainty(
     typer.echo("\n" + get_safety_banner())
 
 
+@_run_command
 @validation_app.command(name="benchmark")
 def validation_benchmark(
     project_path: str = typer.Argument(..., help="Path to project.json"),
@@ -792,11 +884,7 @@ def validation_benchmark(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        project = load_project(project_file)
-    except Exception as e:
-        typer.echo(f"Failed to load project: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    project = load_project(project_file)
 
     # Reconstruct melody from source
     project_dir = project_file.parent
@@ -805,11 +893,7 @@ def validation_benchmark(
         typer.echo(f"Source melody not found: {source_path}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        melody = read_melody(source_path)
-    except Exception as e:
-        typer.echo(f"Failed to read melody: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(source_path)
 
     # Recompile layout
     from audio_musical_road.physics.calibration import CalibrationParameters
@@ -820,17 +904,13 @@ def validation_benchmark(
         notes=project.calibration.notes,
     )
 
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=project.design_parameters.target_speed_m_s,
-            groove_width_m=project.design_parameters.groove_width_m,
-            depth_m=project.design_parameters.groove_depth_m,
-            calibration_factor=calibration.factor,
-        )
-    except Exception as e:
-        typer.echo(f"Layout compilation failed: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=project.design_parameters.target_speed_m_s,
+        groove_width_m=project.design_parameters.groove_width_m,
+        depth_m=project.design_parameters.groove_depth_m,
+        calibration_factor=calibration.factor,
+    )
 
     # Run benchmark comparison
     results = compare_layout_to_benchmarks(layout, tol_multiplier=tol_multiplier)
@@ -855,6 +935,7 @@ def validation_benchmark(
     typer.echo(get_safety_banner())
 
 
+@_run_command
 @validation_app.command(name="fem-export")
 def validation_fem_export(
     project_path: str = typer.Argument(..., help="Path to project.json"),
@@ -878,11 +959,7 @@ def validation_fem_export(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        project = load_project(project_file)
-    except Exception as e:
-        typer.echo(f"Failed to load project: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    project = load_project(project_file)
 
     # Reconstruct melody from source
     project_dir = project_file.parent
@@ -891,11 +968,7 @@ def validation_fem_export(
         typer.echo(f"Source melody not found: {source_path}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        melody = read_melody(source_path)
-    except Exception as e:
-        typer.echo(f"Failed to read melody: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(source_path)
 
     # Recompile layout
     from audio_musical_road.physics.calibration import CalibrationParameters
@@ -906,17 +979,13 @@ def validation_fem_export(
         notes=project.calibration.notes,
     )
 
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=project.design_parameters.target_speed_m_s,
-            groove_width_m=project.design_parameters.groove_width_m,
-            depth_m=project.design_parameters.groove_depth_m,
-            calibration_factor=calibration.factor,
-        )
-    except Exception as e:
-        typer.echo(f"Layout compilation failed: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=project.design_parameters.target_speed_m_s,
+        groove_width_m=project.design_parameters.groove_width_m,
+        depth_m=project.design_parameters.groove_depth_m,
+        calibration_factor=calibration.factor,
+    )
 
     # Create FEM packets
     packets = create_fem_packets_from_layout(layout)
@@ -981,6 +1050,7 @@ def validation_fem_export(
     typer.echo("\n" + get_safety_banner())
 
 
+@_run_command
 @validation_app.command(name="report")
 def validation_report(
     project_path: str = typer.Argument(..., help="Path to project.json"),
@@ -1028,11 +1098,7 @@ def validation_report(
         typer.echo(f"Project file not found: {project_file}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        project = load_project(project_file)
-    except Exception as e:
-        typer.echo(f"Failed to load project: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    project = load_project(project_file)
 
     # Reconstruct melody from source
     project_dir = project_file.parent
@@ -1041,11 +1107,7 @@ def validation_report(
         typer.echo(f"Source melody not found: {source_path}", err=True)
         raise typer.Exit(code=1)
 
-    try:
-        melody = read_melody(source_path)
-    except Exception as e:
-        typer.echo(f"Failed to read melody: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    melody = read_melody(source_path)
 
     # Recompile layout
     from audio_musical_road.physics.calibration import CalibrationParameters
@@ -1056,17 +1118,13 @@ def validation_report(
         notes=project.calibration.notes,
     )
 
-    try:
-        layout = compile_layout(
-            melody=melody,
-            speed_m_s=project.design_parameters.target_speed_m_s,
-            groove_width_m=project.design_parameters.groove_width_m,
-            depth_m=project.design_parameters.groove_depth_m,
-            calibration_factor=calibration.factor,
-        )
-    except Exception as e:
-        typer.echo(f"Layout compilation failed: {e}", err=True)
-        raise typer.Exit(code=1) from None
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=project.design_parameters.target_speed_m_s,
+        groove_width_m=project.design_parameters.groove_width_m,
+        depth_m=project.design_parameters.groove_depth_m,
+        calibration_factor=calibration.factor,
+    )
 
     # Run sensitivity analysis
     sensitivity_results = []
