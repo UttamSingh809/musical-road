@@ -25,6 +25,16 @@ from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
 from audio_musical_road.project import build_project, load_project, save_project
 from audio_musical_road.project.reproduce import reproduce
 from audio_musical_road.safety import get_safety_banner
+from audio_musical_road.validation import (
+    SensitivityResult,
+    compare_layout_to_benchmarks,
+    compute_analytical_sensitivity,
+    create_fem_packets_from_layout,
+    fem_packet_to_abaqus_input,
+    fem_packet_to_ansys_input,
+    generate_report,
+    propagate_over_layout,
+)
 
 app = typer.Typer(
     name="road",
@@ -192,6 +202,7 @@ def compile_cmd(
         source_path = Path(melody_path)
         project_source_path = project_out_dir / source_path.name
         import shutil
+
         shutil.copy2(source_path, project_source_path)
 
         # For now, we build a minimal project without full transcription data
@@ -498,6 +509,7 @@ def reproduce_cmd(
     if report:
         # Print as JSON
         import json
+
         result_dict = {
             "matched": result.matched,
             "project_hash_expected": result.project_hash_expected,
@@ -517,3 +529,642 @@ def reproduce_cmd(
             raise typer.Exit(code=1)
         else:
             raise typer.Exit(code=0)
+
+
+validation_app = typer.Typer(name="validation", help="Validation analyses")
+app.add_typer(validation_app)
+
+
+@validation_app.command(name="sensitivity")
+def validation_sensitivity(
+    project_path: str = typer.Argument(..., help="Path to project.json"),
+    delta_fraction: float = typer.Option(0.10, "--delta", help="Fractional sweep range (±delta)"),
+    n_points: int = typer.Option(11, "--points", help="Number of sweep points"),
+) -> None:
+    """Run one-at-a-time sensitivity sweeps for all segments.
+
+    Args:
+        project_path: Path to project.json.
+        delta_fraction: Fractional sweep range (default 0.10 = ±10%).
+        n_points: Number of points per sweep (default 11).
+    """
+    from pathlib import Path
+
+    project_file = Path(project_path)
+    if not project_file.exists():
+        typer.echo(f"Project file not found: {project_file}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        project = load_project(project_file)
+    except Exception as e:
+        typer.echo(f"Failed to load project: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Reconstruct melody from source
+    project_dir = project_file.parent
+    source_path = project_dir / project.source.source_path
+    if not source_path.exists():
+        typer.echo(f"Source melody not found: {source_path}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        melody = read_melody(source_path)
+    except Exception as e:
+        typer.echo(f"Failed to read melody: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Recompile layout from project parameters
+    from audio_musical_road.physics.calibration import CalibrationParameters
+
+    calibration = CalibrationParameters(
+        factor=project.calibration.factor,
+        source=project.calibration.source,
+        notes=project.calibration.notes,
+    )
+
+    try:
+        layout = compile_layout(
+            melody=melody,
+            speed_m_s=project.design_parameters.target_speed_m_s,
+            groove_width_m=project.design_parameters.groove_width_m,
+            depth_m=project.design_parameters.groove_depth_m,
+            calibration_factor=calibration.factor,
+        )
+    except Exception as e:
+        typer.echo(f"Layout compilation failed: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Run sensitivity analysis for each segment
+    from audio_musical_road.validation import (
+        compute_rankings,
+        interpret_sweep,
+        sweep_depth,
+        sweep_spacing,
+        sweep_speed,
+        sweep_width,
+    )
+
+    typer.echo("Sensitivity Analysis")
+    typer.echo("=" * 60)
+
+    for _i, segment in enumerate(layout.segments):
+        typer.echo(
+            f"\nSegment {segment.segment_id} (note: {segment.event.id}, "
+            f"f={segment.event.pitch_hz:.2f} Hz)"
+        )
+
+        sweeps = (
+            sweep_speed(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                delta_fraction=delta_fraction,
+                n_points=n_points,
+            ),
+            sweep_width(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                delta_fraction=delta_fraction,
+                n_points=n_points,
+            ),
+            sweep_spacing(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                delta_fraction=delta_fraction,
+                n_points=n_points,
+            ),
+            sweep_depth(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                n_points=n_points,
+            ),
+        )
+
+        rankings = compute_rankings(sweeps)
+
+        typer.echo("  Rankings (fractional frequency change over sweep range):")
+        for param, metric in rankings:
+            typer.echo(f"    {param:8s}: {metric * 100:6.2f}%")
+
+        typer.echo("  Interpretations:")
+        for sweep in sweeps:
+            typer.echo(f"    {interpret_sweep(sweep)}")
+
+    typer.echo("\n" + get_safety_banner())
+
+
+@validation_app.command(name="uncertainty")
+def validation_uncertainty(
+    project_path: str = typer.Argument(..., help="Path to project.json"),
+    sigma_speed_kmh: float = typer.Option(
+        1.0, "--sigma-speed-kmh", help="Speed uncertainty in km/h"
+    ),
+    sigma_width_mm: float = typer.Option(0.1, "--sigma-width-mm", help="Width uncertainty in mm"),
+    sigma_depth_mm: float = typer.Option(0.1, "--sigma-depth-mm", help="Depth uncertainty in mm"),
+    sigma_spacing_mm: float = typer.Option(
+        0.1, "--sigma-spacing-mm", help="Spacing uncertainty in mm"
+    ),
+) -> None:
+    """Run first-order uncertainty propagation for all segments.
+
+    Args:
+        project_path: Path to project.json.
+        sigma_speed_kmh: Speed standard uncertainty in km/h.
+        sigma_width_mm: Width standard uncertainty in mm.
+        sigma_depth_mm: Depth standard uncertainty in mm.
+        sigma_spacing_mm: Spacing standard uncertainty in mm.
+    """
+    from pathlib import Path
+
+    from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
+
+    project_file = Path(project_path)
+    if not project_file.exists():
+        typer.echo(f"Project file not found: {project_file}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        project = load_project(project_file)
+    except Exception as e:
+        typer.echo(f"Failed to load project: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Reconstruct melody from source
+    project_dir = project_file.parent
+    source_path = project_dir / project.source.source_path
+    if not source_path.exists():
+        typer.echo(f"Source melody not found: {source_path}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        melody = read_melody(source_path)
+    except Exception as e:
+        typer.echo(f"Failed to read melody: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Recompile layout
+    from audio_musical_road.physics.calibration import CalibrationParameters
+
+    calibration = CalibrationParameters(
+        factor=project.calibration.factor,
+        source=project.calibration.source,
+        notes=project.calibration.notes,
+    )
+
+    try:
+        layout = compile_layout(
+            melody=melody,
+            speed_m_s=project.design_parameters.target_speed_m_s,
+            groove_width_m=project.design_parameters.groove_width_m,
+            depth_m=project.design_parameters.groove_depth_m,
+            calibration_factor=calibration.factor,
+        )
+    except Exception as e:
+        typer.echo(f"Layout compilation failed: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Convert sigmas to SI
+    sigma_speed_m_s = kmh_to_m_s(sigma_speed_kmh)
+    sigma_width_m = mm_to_m(sigma_width_mm)
+    sigma_depth_m = mm_to_m(sigma_depth_mm)
+    sigma_spacing_m = mm_to_m(sigma_spacing_mm)
+
+    # Run uncertainty propagation
+    results = propagate_over_layout(
+        layout=layout,
+        sigma_speed_m_s=sigma_speed_m_s,
+        sigma_width_m=sigma_width_m,
+        sigma_depth_m=sigma_depth_m,
+        sigma_spacing_m=sigma_spacing_m,
+    )
+
+    typer.echo("Uncertainty Propagation (First-Order)")
+    typer.echo("=" * 60)
+    typer.echo(
+        f"Input sigmas: v={sigma_speed_kmh:.2f} km/h, "
+        f"w={sigma_width_mm:.2f} mm, d={sigma_depth_mm:.2f} mm, s={sigma_spacing_mm:.2f} mm"
+    )
+    typer.echo("")
+
+    for _i, (segment, result) in enumerate(zip(layout.segments, results, strict=False)):
+        typer.echo(f"Segment {segment.segment_id} (note: {segment.event.id})")
+        typer.echo(f"  Nominal f:     {result.nominal_frequency_hz:.3f} Hz")
+        typer.echo(f"  sigma_f:       {result.sigma_frequency_hz:.3f} Hz")
+        typer.echo(f"  Rel. sigma:    {result.relative_sigma * 100:.2f}%")
+        typer.echo(f"  Bounds:        [{result.lower_hz:.3f}, {result.upper_hz:.3f}] Hz")
+        typer.echo("  Contributions:")
+        for src, frac in result.contributions.items():
+            typer.echo(f"    {src:12s}: {frac * 100:5.1f}%")
+        typer.echo("")
+
+    typer.echo("Assumptions:")
+    for a in results[0].assumptions:
+        typer.echo(f"  - {a}")
+
+    typer.echo("\n" + get_safety_banner())
+
+
+@validation_app.command(name="benchmark")
+def validation_benchmark(
+    project_path: str = typer.Argument(..., help="Path to project.json"),
+    tol_multiplier: float = typer.Option(
+        1.0, "--tol-multiplier", help="Tolerance multiplier for benchmarks"
+    ),
+) -> None:
+    """Compare layout frequencies against published benchmarks.
+
+    Args:
+        project_path: Path to project.json.
+        tol_multiplier: Multiply benchmark tolerances by this factor.
+    """
+    from pathlib import Path
+
+    project_file = Path(project_path)
+    if not project_file.exists():
+        typer.echo(f"Project file not found: {project_file}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        project = load_project(project_file)
+    except Exception as e:
+        typer.echo(f"Failed to load project: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Reconstruct melody from source
+    project_dir = project_file.parent
+    source_path = project_dir / project.source.source_path
+    if not source_path.exists():
+        typer.echo(f"Source melody not found: {source_path}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        melody = read_melody(source_path)
+    except Exception as e:
+        typer.echo(f"Failed to read melody: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Recompile layout
+    from audio_musical_road.physics.calibration import CalibrationParameters
+
+    calibration = CalibrationParameters(
+        factor=project.calibration.factor,
+        source=project.calibration.source,
+        notes=project.calibration.notes,
+    )
+
+    try:
+        layout = compile_layout(
+            melody=melody,
+            speed_m_s=project.design_parameters.target_speed_m_s,
+            groove_width_m=project.design_parameters.groove_width_m,
+            depth_m=project.design_parameters.groove_depth_m,
+            calibration_factor=calibration.factor,
+        )
+    except Exception as e:
+        typer.echo(f"Layout compilation failed: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Run benchmark comparison
+    results = compare_layout_to_benchmarks(layout, tol_multiplier=tol_multiplier)
+
+    typer.echo("Benchmark Comparison")
+    typer.echo("=" * 60)
+
+    if not results:
+        typer.echo("No benchmarks matched (speed not within 20% of any reference).")
+    else:
+        for r in results:
+            status = "WITHIN" if r.within_tolerance else "OUTSIDE"
+            typer.echo(f"  {r.benchmark.name}")
+            typer.echo(f"    Expected: {r.benchmark.expected_frequency_hz:.2f} Hz")
+            typer.echo(f"    Predicted: {r.predicted_frequency_hz:.2f} Hz")
+            typer.echo(f"    Delta: {r.delta_hz:+.2f} Hz")
+            typer.echo(f"    Tolerance: ±{r.benchmark.tolerance_hz * tol_multiplier:.1f} Hz")
+            typer.echo(f"    Status: {status}")
+            typer.echo(f"    Source: {r.benchmark.source}")
+            typer.echo("")
+
+    typer.echo(get_safety_banner())
+
+
+@validation_app.command(name="fem-export")
+def validation_fem_export(
+    project_path: str = typer.Argument(..., help="Path to project.json"),
+    out: str = typer.Option(..., "--out", help="Output directory for FEM files"),
+    format: str = typer.Option("abaqus", "--format", help="Export format: abaqus, ansys, or json"),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
+) -> None:
+    """Export FEM input packets for all segments.
+
+    Args:
+        project_path: Path to project.json.
+        out: Output directory.
+        format: Export format (abaqus, ansys, json).
+        force: Overwrite existing files.
+    """
+    import json
+    from pathlib import Path
+
+    project_file = Path(project_path)
+    if not project_file.exists():
+        typer.echo(f"Project file not found: {project_file}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        project = load_project(project_file)
+    except Exception as e:
+        typer.echo(f"Failed to load project: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Reconstruct melody from source
+    project_dir = project_file.parent
+    source_path = project_dir / project.source.source_path
+    if not source_path.exists():
+        typer.echo(f"Source melody not found: {source_path}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        melody = read_melody(source_path)
+    except Exception as e:
+        typer.echo(f"Failed to read melody: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Recompile layout
+    from audio_musical_road.physics.calibration import CalibrationParameters
+
+    calibration = CalibrationParameters(
+        factor=project.calibration.factor,
+        source=project.calibration.source,
+        notes=project.calibration.notes,
+    )
+
+    try:
+        layout = compile_layout(
+            melody=melody,
+            speed_m_s=project.design_parameters.target_speed_m_s,
+            groove_width_m=project.design_parameters.groove_width_m,
+            depth_m=project.design_parameters.groove_depth_m,
+            calibration_factor=calibration.factor,
+        )
+    except Exception as e:
+        typer.echo(f"Layout compilation failed: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Create FEM packets
+    packets = create_fem_packets_from_layout(layout)
+
+    output_dir = Path(out)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Export based on format
+    if format == "abaqus":
+        for packet in packets:
+            content = fem_packet_to_abaqus_input(packet)
+            out_file = output_dir / f"{packet.segment_id}.inp"
+            if out_file.exists() and not force:
+                typer.echo(f"File exists: {out_file} (use --force to overwrite)", err=True)
+                raise typer.Exit(code=1)
+            out_file.write_text(content, encoding="utf-8")
+            typer.echo(f"Written: {out_file}")
+    elif format == "ansys":
+        for packet in packets:
+            content = fem_packet_to_ansys_input(packet)
+            out_file = output_dir / f"{packet.segment_id}.inp"
+            if out_file.exists() and not force:
+                typer.echo(f"File exists: {out_file} (use --force to overwrite)", err=True)
+                raise typer.Exit(code=1)
+            out_file.write_text(content, encoding="utf-8")
+            typer.echo(f"Written: {out_file}")
+    elif format == "json":
+        # Export all packets as JSON
+        packets_data = []
+        for packet in packets:
+            packets_data.append(
+                {
+                    "segment_id": packet.segment_id,
+                    "chainage_start_m": packet.chainage_start_m,
+                    "chainage_end_m": packet.chainage_end_m,
+                    "groove_width_m": packet.groove_width_m,
+                    "groove_depth_m": packet.groove_depth_m,
+                    "groove_spacing_m": packet.groove_spacing_m,
+                    "num_grooves": packet.num_grooves,
+                    "material": {
+                        "name": packet.material.name,
+                        "youngs_modulus_pa": packet.material.youngs_modulus_pa,
+                        "poissons_ratio": packet.material.poissons_ratio,
+                        "density_kg_m3": packet.material.density_kg_m3,
+                    },
+                    "speed_m_s": packet.speed_m_s,
+                    "calibration_factor": packet.calibration_factor,
+                    "assumptions": list(packet.assumptions),
+                }
+            )
+        out_file = output_dir / "fem_packets.json"
+        if out_file.exists() and not force:
+            typer.echo(f"File exists: {out_file} (use --force to overwrite)", err=True)
+            raise typer.Exit(code=1)
+        out_file.write_text(json.dumps(packets_data, indent=2), encoding="utf-8")
+        typer.echo(f"Written: {out_file}")
+    else:
+        typer.echo(f"Unknown format: {format}. Use abaqus, ansys, or json.", err=True)
+        raise typer.Exit(code=1)
+
+    typer.echo(f"\nExported {len(packets)} FEM packet(s) to {output_dir}")
+    typer.echo("\n" + get_safety_banner())
+
+
+@validation_app.command(name="report")
+def validation_report(
+    project_path: str = typer.Argument(..., help="Path to project.json"),
+    out: str = typer.Option(..., "--out", help="Output directory for report.md"),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing report.md"),
+    sigma_speed_kmh: float = typer.Option(
+        1.0, "--sigma-speed-kmh", help="Speed uncertainty in km/h"
+    ),
+    sigma_width_mm: float = typer.Option(0.1, "--sigma-width-mm", help="Width uncertainty in mm"),
+    sigma_depth_mm: float = typer.Option(0.1, "--sigma-depth-mm", help="Depth uncertainty in mm"),
+    sigma_spacing_mm: float = typer.Option(
+        0.1, "--sigma-spacing-mm", help="Spacing uncertainty in mm"
+    ),
+    tol_multiplier: float = typer.Option(
+        1.0, "--tol-multiplier", help="Benchmark tolerance multiplier"
+    ),
+) -> None:
+    """Generate a complete validation report (Markdown).
+
+    Args:
+        project_path: Path to project.json.
+        out: Output directory.
+        force: Overwrite existing report.md.
+        sigma_speed_kmh: Speed uncertainty in km/h.
+        sigma_width_mm: Width uncertainty in mm.
+        sigma_depth_mm: Depth uncertainty in mm.
+        sigma_spacing_mm: Spacing uncertainty in mm.
+        tol_multiplier: Benchmark tolerance multiplier.
+    """
+    from datetime import datetime
+    from pathlib import Path
+
+    from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
+    from audio_musical_road.validation import (
+        compute_rankings,
+        interpret_sweep,
+        sweep_depth,
+        sweep_spacing,
+        sweep_speed,
+        sweep_width,
+    )
+
+    project_file = Path(project_path)
+    if not project_file.exists():
+        typer.echo(f"Project file not found: {project_file}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        project = load_project(project_file)
+    except Exception as e:
+        typer.echo(f"Failed to load project: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Reconstruct melody from source
+    project_dir = project_file.parent
+    source_path = project_dir / project.source.source_path
+    if not source_path.exists():
+        typer.echo(f"Source melody not found: {source_path}", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        melody = read_melody(source_path)
+    except Exception as e:
+        typer.echo(f"Failed to read melody: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Recompile layout
+    from audio_musical_road.physics.calibration import CalibrationParameters
+
+    calibration = CalibrationParameters(
+        factor=project.calibration.factor,
+        source=project.calibration.source,
+        notes=project.calibration.notes,
+    )
+
+    try:
+        layout = compile_layout(
+            melody=melody,
+            speed_m_s=project.design_parameters.target_speed_m_s,
+            groove_width_m=project.design_parameters.groove_width_m,
+            depth_m=project.design_parameters.groove_depth_m,
+            calibration_factor=calibration.factor,
+        )
+    except Exception as e:
+        typer.echo(f"Layout compilation failed: {e}", err=True)
+        raise typer.Exit(code=1) from None
+
+    # Run sensitivity analysis
+    sensitivity_results = []
+    for segment in layout.segments:
+        sweeps = (
+            sweep_speed(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                delta_fraction=0.10,
+                n_points=11,
+            ),
+            sweep_width(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                delta_fraction=0.10,
+                n_points=11,
+            ),
+            sweep_spacing(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                delta_fraction=0.10,
+                n_points=11,
+            ),
+            sweep_depth(
+                base_speed_m_s=layout.speed_m_s,
+                base_spacing_m=segment.spacing_m,
+                base_width_m=layout.groove_width_m,
+                base_calibration=layout.calibration_factor,
+                n_points=11,
+            ),
+        )
+        rankings = compute_rankings(sweeps)
+        interpretations = {s.parameter: interpret_sweep(s) for s in sweeps}
+        analytical = compute_analytical_sensitivity(
+            speed_m_s=layout.speed_m_s,
+            spacing_m=segment.spacing_m,
+            width_m=layout.groove_width_m,
+            calibration_factor=layout.calibration_factor,
+        )
+        sensitivity_results.append(
+            SensitivityResult(
+                sweeps=sweeps,
+                rankings=rankings,
+                interpretations=interpretations,
+                analytical=analytical,
+            )
+        )
+
+    # Run uncertainty propagation
+    sigma_speed_m_s = kmh_to_m_s(sigma_speed_kmh)
+    sigma_width_m = mm_to_m(sigma_width_mm)
+    sigma_depth_m = mm_to_m(sigma_depth_mm)
+    sigma_spacing_m = mm_to_m(sigma_spacing_mm)
+
+    uncertainty_results = propagate_over_layout(
+        layout=layout,
+        sigma_speed_m_s=sigma_speed_m_s,
+        sigma_width_m=sigma_width_m,
+        sigma_depth_m=sigma_depth_m,
+        sigma_spacing_m=sigma_spacing_m,
+    )
+
+    # Run benchmark comparison
+    benchmark_results = compare_layout_to_benchmarks(layout, tol_multiplier=tol_multiplier)
+
+    # Create FEM packets
+    fem_packets = create_fem_packets_from_layout(layout)
+
+    # Generate report
+    generated_utc = datetime.utcnow().isoformat() + "Z"
+    # Use source path as project name since ProjectFile doesn't have project_name
+    project_name = Path(project.source.source_path).stem
+    report = generate_report(
+        project_name=project_name,
+        layout_id=project.project_hash[:12],
+        layout=layout,
+        sensitivity_results=sensitivity_results,
+        uncertainty_results=uncertainty_results,
+        benchmark_results=benchmark_results,
+        fem_packets=fem_packets,
+        generated_utc=generated_utc,
+    )
+
+    # Save report
+    output_dir = Path(out)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    report_path = output_dir / "validation_report.md"
+
+    if report_path.exists() and not force:
+        typer.echo(f"File exists: {report_path} (use --force to overwrite)", err=True)
+        raise typer.Exit(code=1)
+
+    report_path.write_text(report, encoding="utf-8")
+    typer.echo(f"Report written: {report_path}")
+    typer.echo("\n" + get_safety_banner())

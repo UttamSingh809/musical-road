@@ -115,8 +115,7 @@ class MissingFileError(MusicalRoadError):
     def __init__(self, path: Path) -> None:
         self.path = path
         super().__init__(
-            f"Missing file required for reproduction: {path} — "
-            f"ensure all referenced files exist"
+            f"Missing file required for reproduction: {path} — ensure all referenced files exist"
         )
 
 

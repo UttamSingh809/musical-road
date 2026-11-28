@@ -53,8 +53,18 @@
 - **Acceptance:** every public entry point that can fail has a test
   asserting the typed exception and the message substring.
 
-## Non-functional acceptance
-- CLI `--help` lists all subcommands.
-- `pytest`, `ruff check`, `ruff format --check`, `basedpyright` pass in CI.
-- No network access at runtime.
-- No file writes outside `--out` and the gitignored `data/`.
+## F11. Validation
+- **Sensitivity:** `road validation sensitivity` runs one-at-a-time sweeps
+  (speed ±10%, width ±10%, spacing ±10%, depth range) for each segment.
+  Outputs rankings by fractional frequency change and analytical derivatives.
+- **Uncertainty:** `road validation uncertainty` runs first-order propagation
+  (σ_f² = f²[(σ_v/v)² + (σ_k/k)² + (σ_s+σ_w)²/(s+w)²]) per segment with
+  contribution breakdown. Assumes independent inputs; records depth as unmodeled.
+- **Benchmark:** `road validation benchmark` compares against 6 published
+  musical road installations (Hokkaido, Lancaster, Anyang, Jingxin, Willem,
+  plus one more). Tolerances from literature. Speed matching within 20%.
+- **FEM Export:** `road validation fem-export` emits ABAQUS/ANSYS/JSON packets
+  for each segment with material properties, geometry, and assumptions.
+  Banner: "EXPORT ADAPTER ONLY — does not run simulations or validate results."
+- **Report:** `road validation report` generates Markdown with all sections,
+  safety banner on every page, and conclusions/next-steps checklist.

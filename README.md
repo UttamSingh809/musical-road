@@ -30,13 +30,17 @@ uv run road compile examples/reference_melody.csv \
 4. Places grooves along chainage with explicit transition zones.
 5. Checks hard and soft constraints; optimizes infeasible melodies with a
    logged transformation list.
-6. Exports `layout.svg`, `grooves.csv`, and `project.json`.
+6. **Validates** the layout: sensitivity sweeps, uncertainty propagation,
+   benchmark comparison, FEM export packets, and Markdown reports.
+7. Exports `layout.svg`, `grooves.csv`, and `project.json`.
 
 ## What it does not do (v1)
 - Polyphonic transcription.
 - Construction drawings or certification.
 - Real-time processing.
 - Public-road deployment.
+- **Validation of the physical model** — all analyses are first-order,
+  uncalibrated, and require professional engineering review.
 
 ## Repository map
 - `AGENTS.md` — agent contract (read first if you are an AI agent).

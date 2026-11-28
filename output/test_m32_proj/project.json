@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "created_utc": "2026-11-28T07:36:04.267342Z",
+  "software_version": "0.1.0",
+  "project_hash": "3917aea158eea990c4e7ba3abd57bdf2f3807d0f3c3c1b6bf70dfdc7f6c66c03",
+  "source": {
+    "kind": "manual",
+    "source_path": "reference_melody.csv",
+    "source_hash": "1abad09c15c473d449ed0e6a6e7cf9f2c13f61bb7df8196c2529cb1b133a293e",
+    "melody_hash": "8f227f76ce58bbacfd291b72a35aeeee33cff7d71a5414063f3e1be3a18fe83a"
+  },
+  "design_parameters": {
+    "target_speed_m_s": 16.666666666666668,
+    "groove_width_m": 0.024,
+    "groove_depth_m": 0.004,
+    "road_length_budget_m": null,
+    "min_repetition_distance_m": 0.03,
+    "speed_min_m_s": 11.11111111111111,
+    "speed_max_m_s": 16.666666666666668,
+    "depth_min_m": 0.003,
+    "depth_max_m": 0.005,
+    "width_min_m": 0.02,
+    "min_note_duration_s": 0.1,
+    "tight_tolerance_margin_m": 0.002,
+    "large_interval_semitones": 12
+  },
+  "calibration": {
+    "factor": 1.0,
+    "source": "default",
+    "notes": null
+  },
+  "constraints": {
+    "hard_failures": 0,
+    "warnings": [
+      "Segment seg_0008 repetition distance 31.9 mm within 2.0 mm of minimum"
+    ],
+    "checker_version": "1.0"
+  },
+  "transformations": {
+    "applied": false,
+    "entry_count": 0,
+    "entries_hash": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+  },
+  "geometry_path": "output\\test_m32\\chainage.csv",
+  "geometry_hash": "892ffe04b8cb08649fe068a35a52388b8ae8b609245d84dba90ab366e373864b",
+  "safety_notice": "Theoretical proposal \u2014 not a construction specification. Requires professional civil, traffic, acoustics, and safety engineering review, authority approval, and controlled validation."
+}

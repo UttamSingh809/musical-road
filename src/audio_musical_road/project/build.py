@@ -231,6 +231,7 @@ def build_project(
 
     # Pass 1: build dict with project_hash=""
     import audio_musical_road
+
     project_dict = {
         "schema_version": "1.0",
         "created_utc": created_utc,
