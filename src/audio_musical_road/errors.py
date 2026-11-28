@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 
 class MusicalRoadError(Exception):
     """Base exception for all Audio-to-Musical-Road errors."""
@@ -107,6 +109,17 @@ class ReproducibilityError(MusicalRoadError):
         )
 
 
+class MissingFileError(MusicalRoadError):
+    """Raised when a required file for reproduction is missing."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(
+            f"Missing file required for reproduction: {path} — "
+            f"ensure all referenced files exist"
+        )
+
+
 class UnresolvableError(MusicalRoadError):
     """Raised when the optimizer cannot proceed due to malformed inputs."""
 
@@ -119,6 +132,7 @@ __all__ = [
     "BudgetExceededError",
     "ConstraintViolationError",
     "InfeasibleFrequencyError",
+    "MissingFileError",
     "MusicalRoadError",
     "NoteTooShortError",
     "ReproducibilityError",
