@@ -7,7 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Theoretical proposal — not a construction specification. Requires professional civil, traffic, acoustics, and safety engineering review.**
 
-## [1.0.0] - 2026-11-28
+## [Unreleased]
+
+### Added
+- export/dxf.py — proposal-only DXF writer.
+- project/acknowledgment.py — reviewer acknowledgment record.
+- CLI: `road export --format dxf --acknowledgment <path>`.
+- docs/dxf-export.md — reviewer-facing guide.
+- SECURITY.md §2 amended: DXF permitted under four conditions; DWG and all other CAD formats remain forbidden.
+- SPEC.md gains F12.
+- Dependencies: ezdxf>=1.3 (write-only).
+- Known limitations: DXF contains LINE and TEXT entities only. No dimensions, blocks, annotations, materials, or quantities.
+- DXF export requires a signed reviewer acknowledgment; automation is intentionally not possible.
+
+### Changed
+- SECURITY.md §2 amended: DXF permitted under four conditions; DWG and all other CAD formats remain forbidden.
+- SPEC.md gains F12.
+- README.md: DXF export mention updated.
+
+### Dependencies
+- ezdxf>=1.3 (write-only).
+
+### Known limitations
+- DXF contains LINE and TEXT entities only. No dimensions, blocks, annotations, materials, or quantities.
+- DXF export requires a signed reviewer acknowledgment; automation is intentionally not possible.
+
+---
 
 ### Added
 - Complete error taxonomy with `remedy` property on all `MusicalRoadError` subclasses

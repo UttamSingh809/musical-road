@@ -68,3 +68,16 @@
   Banner: "EXPORT ADAPTER ONLY — does not run simulations or validate results."
 - **Report:** `road validation report` generates Markdown with all sections,
   safety banner on every page, and conclusions/next-steps checklist.
+
+## F12. DXF export (proposal-only)
+- **Acceptance:** `road export <project.json> --format dxf
+  --acknowledgment <path>` writes a DXF containing only LINE
+  and TEXT entities, all on layers whose names begin with
+  "PROPOSAL_", with the safety banner on the "PROPOSAL" layer.
+  The command fails with ConfirmationRequiredError if the
+  acknowledgment is missing or mismatched. The command fails
+  with ReproducibilityError if reproduce() does not match.
+- **Non-acceptance:** no DWG. No DXF without acknowledgment.
+  No DXF entity on a layer not prefixed by "PROPOSAL_". No
+  suppression of the banner. No `--yes` or `--force` shortcut
+  that bypasses any of the four conditions.

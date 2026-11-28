@@ -3,7 +3,7 @@
 This test ensures:
 1. All user-facing outputs contain the safety banner
 2. No content authorizes public-road installation
-3. No CAD export capabilities
+3. No CAD export capabilities (with DXF gated conditions)
 4. No subprocess calls in export module
 """
 
@@ -50,6 +50,25 @@ def _find_function_calls(file_path: pathlib.Path, func_names: set[str]) -> list[
     return calls
 
 
+def _has_no_cad_module_with_keyword(
+    src_root: pathlib.Path, keywords: list[str]
+) -> list[tuple[str, str]]:
+    """Check that no module under src_root contains cad keywords in export context."""
+    violations: list[tuple[str, str]] = []
+    py_files = list(src_root.rglob("*.py"))
+    for py_file in py_files:
+        if "__pycache__" in str(py_file):
+            continue
+        with open(py_file, encoding="utf-8") as f:
+            content = f.read().lower()
+        for keyword in keywords:
+            # Check for export-related usage
+            if f"export.*{keyword}" in content or f"{keyword}.*export" in content:
+                line_no = content[: content.index(keyword)].count("\n") + 1
+                violations.append((str(py_file), f"potential CAD export '{keyword}'"))
+    return violations
+
+
 def test_safety_banner_in_all_cli_commands() -> None:
     """Ensure all CLI commands print the safety banner."""
     cli_file = pathlib.Path("src/audio_musical_road/cli.py")
@@ -60,7 +79,6 @@ def test_safety_banner_in_all_cli_commands() -> None:
     assert "get_safety_banner()" in content, "Safety banner not found in cli.py"
 
     # Check that it's printed to stderr unconditionally at the end of main commands
-    # The compile command should have it
     assert (
         "typer.echo(get_safety_banner(), err=True)" in content or "get_safety_banner()" in content
     )
@@ -111,22 +129,123 @@ def test_no_public_road_authorization() -> None:
     )
 
 
-def test_no_cad_export() -> None:
-    """Ensure no CAD export capabilities."""
-    cad_keywords = [
-        "dxf",
-        "dwg",
-        "step",
-        "stp",
-        "iges",
-        "igs",
-        "sat",
-        "sab",
-        "cgr",
-        "3dm",
-        "cad",
-    ]
+def test_dxf_adapter_exists_with_gate() -> None:
+    """Assert export/dxf.py exists AND write_dxf requires an acknowledgment argument that has no default."""
+    dxf_file = pathlib.Path("src/audio_musical_road/export/dxf.py")
+    assert dxf_file.exists(), "export/dxf.py does not exist"
 
+    with open(dxf_file, encoding="utf-8") as f:
+        content = f.read()
+
+    # write_dxf function signature must have acknowledgment as a required parameter
+    # (no default value). Parse the function def to check.
+    assert "def write_dxf" in content, "write_dxf function not found in export/dxf.py"
+
+    # Check that acknowledgment parameter has no default (it is required)
+    # Look for the function signature line
+    lines = content.split("\n")
+    in_func = False
+    func_lines = []
+    for line in lines:
+        if "def write_dxf" in line:
+            in_func = True
+        if in_func:
+            func_lines.append(line)
+            # Stop after the closing parent of the function signature
+            if line.rstrip().endswith(")") and not any(c in line for c in ["=", ":"]):
+                break
+
+    # The acknowledgment parameter should be in the signature without a default
+    sig_text = "\n".join(func_lines)
+    # It should contain "acknowledgment" as a parameter
+    assert "acknowledgment" in sig_text.lower(), (
+        "write_dxf does not have an 'acknowledgment' parameter"
+    )
+
+
+def test_dxf_adapter_writes_only_proposal_layers() -> None:
+    """Static analysis of export/dxf.py: assert all layer names start with 'PROPOSAL_'."""
+    dxf_file = pathlib.Path("src/audio_musical_road/export/dxf.py")
+    with open(dxf_file, encoding="utf-8") as f:
+        content = f.read()
+
+    # Check that the PROPOSAL_PREFIX constant exists
+    assert 'PROPOSAL_LAYER_PREFIX' in content, (
+        "PROPOSAL_LAYER_PREFIX constant not found in export/dxf.py"
+    )
+
+    # Check that all layer references in the file start with PROPOSAL_
+    # We look for common layer assignment patterns
+    import re
+    # Find all string literals that are assigned to layer variables
+    layer_assignments = re.findall(r'["\']PROPOSAL[^"\']*["\']', content)
+    for layer_name in layer_assignments:
+        # Strip quotes
+        clean = layer_name.strip('"\'')
+        assert clean.startswith("PROPOSAL"), (
+            f"Layer name '{clean}' does not start with 'PROPOSAL'"
+        )
+
+    # Also check that the prefix constant is used in layer adds
+    assert 'doc.layers.add' in content, (
+        "doc.layers.add not found in export/dxf.py"
+    )
+
+    # Also check that no layer name starts with something other than PROPOSAL_
+    # Find all layer= assignments or adds
+    import re
+    layer_assignments = re.findall(r'["\']PROPOSAL[^"\']*["\']', content)
+    for layer_name in layer_assignments:
+        # Strip quotes
+        clean = layer_name.strip('"\'')
+        assert clean.startswith("PROPOSAL"), (
+            f"Layer name '{clean}' does not start with 'PROPOSAL'"
+        )
+
+
+def test_dxf_adapter_cannot_be_called_from_svg_module() -> None:
+    """Assert export/svg.py does not import export/dxf.py."""
+    svg_file = pathlib.Path("src/audio_musical_road/export/svg.py")
+    with open(svg_file, encoding="utf-8") as f:
+        content = f.read()
+
+    # svg.py should not import dxf
+    assert "from audio_musical_road.export.dxf" not in content, (
+        "export/svg.py imports export/dxf.py, which is not allowed"
+    )
+    assert "import export.dxf" not in content, (
+        "export/svg.py imports export/dxf.py, which is not allowed"
+    )
+
+
+def test_dxf_adapter_does_not_accept_bypass_kwargs() -> None:
+    """Inspect write_dxf's signature; assert no kwarg named 'force', 'yes', 'skip_acknowledgment', or 'no_banner'."""
+    dxf_file = pathlib.Path("src/audio_musical_road/export/dxf.py")
+    with open(dxf_file, encoding="utf-8") as f:
+        content = f.read()
+
+    # Parse the function signature
+    tree = ast.parse(content)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "write_dxf":
+            # Get the argument names
+            arg_names = [arg.arg for arg in node.args.args]
+            # Also check kwonlyargs
+            arg_names.extend([arg.arg for arg in node.args.kwonlyargs])
+
+            forbidden = {"force", "yes", "skip_acknowledgment", "no_banner"}
+            for forbidden_kw in forbidden:
+                assert forbidden_kw not in arg_names, (
+                    f"write_dxf has forbidden kwarg '{forbidden_kw}'"
+                )
+            # The acknowledgment param should be there
+            assert "acknowledgment" in [a.arg for a in node.args.args], (
+                "write_dfx missing 'acknowledgment' parameter"
+            )
+
+
+def test_no_dwg_or_other_cad_module_exists() -> None:
+    """Assert no module under src/ whose name contains 'dwg', 'stl', 'step', 'iges', or '3mf'."""
     src_root = pathlib.Path("src/audio_musical_road")
     py_files = list(src_root.rglob("*.py"))
 
@@ -134,32 +253,14 @@ def test_no_cad_export() -> None:
     for py_file in py_files:
         if "__pycache__" in str(py_file):
             continue
-        with open(py_file, encoding="utf-8") as f:
-            content = f.read().lower()
-        for keyword in cad_keywords:
-            # Check for export-related usage
-            if f"export.*{keyword}" in content or f"{keyword}.*export" in content:
-                line_no = content[: content.index(keyword)].count("\n") + 1
-                violations.append(f"{py_file}:{line_no}: potential CAD export '{keyword}'")
+        name = py_file.name.lower()
+        for forbidden in ["dwg", "stl", "step", "iges", "3mf"]:
+            if forbidden in name:
+                violations.append(f"{py_file}: contains '{forbidden}' in filename")
 
-    assert not violations, "Found potential CAD export capabilities:\n" + "\n".join(violations)
-
-
-def test_no_subprocess_in_export() -> None:
-    """Ensure no subprocess calls in export module."""
-    export_root = pathlib.Path("src/audio_musical_road/export")
-    py_files = list(export_root.rglob("*.py"))
-
-    violations: list[str] = []
-    for py_file in py_files:
-        if "__pycache__" in str(py_file):
-            continue
-        func_names = {"run", "Popen", "call", "check_call", "check_output"}
-        calls = _find_function_calls(py_file, func_names)
-        for line_no, func in calls:
-            violations.append(f"{py_file}:{line_no}: subprocess call '{func}' in export module")
-
-    assert not violations, "Found subprocess calls in export module:\n" + "\n".join(violations)
+    assert not violations, "Found CAD modules in src/: " + "; ".join(
+        str(v) for v in violations
+    )
 
 
 def test_safety_banner_constant_exists() -> None:

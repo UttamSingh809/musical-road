@@ -84,7 +84,8 @@ A calibration factor `k` (default 1.0) scales predicted frequencies: `f_predicte
 | `road melody validate` | Validate melody file |
 | `road compile` | Compile melody to layout |
 | `road optimize` | Optimize melody to satisfy constraints |
-| `road export` | Export SVG from project |
+| `road export` | Export layout.svg from a project.json |
+| `road export --format dxf --acknowledgment <path>` | Export DXF proposal-only (see docs/dxf-export.md) |
 | `road reproduce` | Verify project reproducibility |
 | `road validation sensitivity` | One-at-a-time sensitivity sweeps |
 | `road validation uncertainty` | First-order uncertainty propagation |
@@ -128,7 +129,7 @@ Every output includes:
 > Theoretical proposal — not a construction specification. Requires professional civil, traffic, acoustics, and safety engineering review.
 
 - No authorization for public-road installation
-- No CAD export (DXF, DWG, STEP, etc.)
+- No CAD export (DXF only under four conditions documented in docs/dxf-export.md; DWG and every other CAD format remain forbidden). DXF output must not be used for construction.
 - No subprocess calls in export module
 - No `--skip-confirmation` flags
 - Transcription output requires explicit human confirmation before geometry

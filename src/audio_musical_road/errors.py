@@ -282,6 +282,30 @@ class MissingFileError(MusicalRoadError):
         )
 
 
+class ConfirmationRequiredError(MusicalRoadError):
+    """Raised when a required confirmation (e.g., reviewer acknowledgment) is missing or invalid.
+
+    Exit code: 1
+    """
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+        super().__init__(f"ConfirmationRequiredError: {message}")
+
+    @property
+    def structured_args(self) -> dict[str, Any]:
+        return {
+            "message": self.message,
+        }
+
+    @property
+    def remedy(self) -> str:
+        return (
+            "Provide a valid acknowledgment record via --acknowledgment <path>, "
+            "or read docs/dxf-export.md for instructions on creating one."
+        )
+
+
 class UnresolvableError(MusicalRoadError):
     """Raised when the optimizer cannot proceed due to malformed inputs.
 

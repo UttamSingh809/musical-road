@@ -14,9 +14,15 @@ from audio_musical_road.constraints import (
     check_layout,
     optimize,
 )
-from audio_musical_road.errors import DoctorError
-from audio_musical_road.export import render_svg, write_chainage_csv
-from audio_musical_road.geometry.layout import compile_layout
+from audio_musical_road.errors import (
+    ConfirmationRequiredError,
+    DoctorError,
+    MissingFileError,
+    ReproducibilityError,
+)
+from audio_musical_road.export.dxf import write_dxf
+from audio_musical_road.export.svg import render_svg
+from audio_musical_road.melody.ingest import read_melody
 from audio_musical_road.melody.ingest import read_melody
 from audio_musical_road.physics.calibration import DEFAULT_CALIBRATION_FACTOR
 from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
@@ -534,19 +540,28 @@ def export_cmd(
     project_path: str,
     out: str = typer.Option(..., "--out", help="Output directory for layout.svg"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing layout.svg"),
+    format: str = typer.Option("svg", "--format", help="Output format: svg or dxf"),
+    acknowledgment: str | None = typer.Option(
+        None, "--acknowledgment", help="Path to reviewer acknowledgment JSON (required for DXF)"
+    ),
 ) -> None:
-    """Export layout.svg from a project.json file.
+    """Export layout from a project.json file.
 
     Args:
         project_path: Path to project.json.
         out: Output directory.
-        force: Overwrite existing layout.svg if present.
+        force: Overwrite existing file if present.
+        format: Output format: "svg" or "dxf" (default: svg).
+        acknowledgment: Path to reviewer acknowledgment JSON.
+            Required when --format dxf.
     """
     from pathlib import Path
 
-    from audio_musical_road.geometry.layout import compile_layout
-    from audio_musical_road.melody.ingest import read_melody
-    from audio_musical_road.physics.calibration import CalibrationParameters
+    from audio_musical_road.project.acknowledgment import (
+        ReviewerAcknowledgment,
+        read_acknowledgment,
+        verify_acknowledgment,
+    )
 
     project_file = Path(project_path)
     if not project_file.exists():
@@ -571,6 +586,8 @@ def export_cmd(
     melody = read_melody(source_path)
 
     # Recompile layout from project parameters
+    from audio_musical_road.physics.calibration import CalibrationParameters
+
     calibration = CalibrationParameters(
         factor=project.calibration.factor,
         source=project.calibration.source,
@@ -585,14 +602,123 @@ def export_cmd(
         calibration_factor=calibration.factor,
     )
 
-    # Render SVG
-    output_dir = Path(out)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    svg_path = output_dir / "layout.svg"
+    # ---- Format-specific behavior ----
+    if format == "svg":
+        # Current behavior unchanged
+        output_dir = Path(out)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        svg_path = output_dir / "layout.svg"
 
-    svg_hash = render_svg(layout, project, svg_path, overwrite=force)
+        svg_hash = render_svg(layout, project, svg_path, overwrite=force)
 
-    typer.echo(f"exported {svg_path} (sha256 {svg_hash})")
+        typer.echo(f"exported {svg_path} (sha256 {svg_hash})")
+        typer.echo("\n" + get_safety_banner())
+        return
+
+    if format == "dxf":
+        # DXF requires acknowledgment
+        if acknowledgment is None:
+            typer.echo(
+                "ERROR  ConfirmationRequiredError",
+                err=True,
+            )
+            typer.echo(
+                "DXF export requires --acknowledgment <path>.",
+                err=True,
+            )
+            typer.echo(
+                "Remedy: read docs/dxf-export.md, create an "
+                "acknowledgment record, and rerun.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+
+        # Read and validate the acknowledgment record
+        try:
+            ack_path = Path(acknowledgment)
+            if not ack_path.exists():
+                typer.echo(
+                    f"Acknowledgment file not found: {ack_path}",
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+            ack = read_acknowledgment(ack_path)
+        except ConfirmationRequiredError as exc:
+            typer.echo(
+                f"ERROR  ConfirmationRequiredError",
+                err=True,
+            )
+            typer.echo(
+                f"DXF export failed: {exc}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+
+        # Verify the acknowledgment matches the project
+        try:
+            verify_acknowledgment(ack, project)
+        except ConfirmationRequiredError as exc:
+            typer.echo(
+                f"ERROR  ConfirmationRequiredError",
+                err=True,
+            )
+            typer.echo(
+                f"DXF export failed: {exc}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+
+        # Call reproduce() with strict=True before DXF export.
+        # This is a precondition: the CLI does this.
+        from audio_musical_road.project.reproduce import reproduce
+
+        reproduce_result = reproduce(project_path, strict=True)
+        if not reproduce_result.matched:
+            typer.echo(
+                "ERROR  ReproducibilityError",
+                err=True,
+            )
+            typer.echo(
+                f"DXF export failed: project reproduce did not match.\n"
+                f"Details: {reproduce_result.details}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+
+        # Write the DXF
+        from audio_musical_road.export.dxf import write_dxf
+
+        try:
+            dxf_hash = write_dxf(
+                project=project,
+                layout=layout,
+                acknowledgment=ack,
+                path=Path(out) / "layout.dxf",
+                overwrite=force,
+            )
+        except MusicalRoadError as exc:
+            typer.echo(
+                f"ERROR  DXF export failed",
+                err=True,
+            )
+            typer.echo(f"{exc}", err=True)
+            raise typer.Exit(code=1)
+
+        # Print success message and reviewer info to stderr for auditable shell history
+        typer.echo(f"exported {Path(out) / 'layout.dxf'} (sha256 {dxf_hash})")
+        typer.echo(
+            f"reviewer: {ack.reviewer_name} ({ack.reviewer_role})",
+            err=True,
+        )
+        typer.echo("\n" + get_safety_banner())
+        return
+
+    # Unknown format
+    typer.echo(
+        f"ERROR: Unknown format '{format}'. Use 'svg' or 'dxf'.",
+        err=True,
+    )
+    raise typer.Exit(code=1)
 
 
 @_run_command

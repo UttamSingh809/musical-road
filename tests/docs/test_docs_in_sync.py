@@ -86,15 +86,31 @@ def test_error_catalog_completeness() -> None:
         assert "Remedy:" in content
 
 
-def test_changelog_has_unreleased_section() -> None:
-    """Ensure CHANGELOG.md has proper structure."""
-    changelog = pathlib.Path("CHANGELOG.md")
-    content = changelog.read_text(encoding="utf-8")
+def test_dxf_export_doc_exists() -> None:
+    """Ensure docs/dxf-export.md exists."""
+    assert pathlib.Path("docs/dxf-export.md").exists()
 
-    # Should have version entries
-    assert "## [" in content or "### " in content
-    # Should mention safety banner
-    assert "Theoretical proposal" in content or "safety" in content.lower()
+
+def test_dxf_export_doc_carries_banner() -> None:
+    """Ensure docs/dxf-export.md carries the safety banner."""
+    content = pathlib.Path("docs/dxf-export.md").read_text(encoding="utf-8")
+    assert "Theoretical proposal" in content
+
+
+def test_security_md_mentions_dxf_conditions() -> None:
+    """Ensure SECURITY.md mentions the four DXF conditions."""
+    content = pathlib.Path("SECURITY.md").read_text(encoding="utf-8")
+    # Check for the four conditions language
+    assert "PROPOSAL layer" in content
+    assert "reviewer acknowledgment" in content
+    assert "reproduce()" in content
+    assert "--acknowledgment" in content
+
+
+def test_spec_has_f12() -> None:
+    """Ensure SPEC.md has F12 section."""
+    content = pathlib.Path("SPEC.md").read_text(encoding="utf-8")
+    assert "F12" in content
 
 
 def test_docs_no_broken_links() -> None:
