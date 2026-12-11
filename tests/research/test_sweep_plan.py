@@ -97,9 +97,12 @@ def _run_sweep_plan(
     args = [
         sys.executable,
         script_path,
-        "--project", project_path,
-        "--out", out_path,
-        "--budget-configs", str(budget_configs),
+        "--project",
+        project_path,
+        "--out",
+        out_path,
+        "--budget-configs",
+        str(budget_configs),
     ]
     if cwd is None:
         cwd = str(project_root)

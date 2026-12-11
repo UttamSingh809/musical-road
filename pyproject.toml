@@ -15,6 +15,7 @@ dependencies = [
     "scipy>=1.13",
     "hypothesis>=6.170.17",
     "svgwrite>=1.4",
+    "matplotlib>=3.11.2",
 ]
 license = {text = "TBD"}
 
@@ -47,6 +48,7 @@ pythonVersion = "3.11"
 addopts = "-q"
 markers = [
     "slow: marks tests as slow",
+    "reference: frozen fixture invariant tests",
 ]
 
 [build-system]

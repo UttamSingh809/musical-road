@@ -66,6 +66,9 @@ jobs:
       - name: Run tests
         run: uv run pytest -q
 
+      - name: Reference invariant
+        run: uv run pytest -m reference -q
+
       - name: Run reproduce check
         run: uv run road reproduce examples/reference_project/project.json
 

@@ -16,11 +16,19 @@
   Dimensional tests pass for every public physics function.
 
 ## F4. Layout compiler
-- **Acceptance:** reference melody at 50 km/h, width 24 mm, depth 4 mm
+- **Acceptance:** reference melody at 60 km/h, width 24 mm, depth 4 mm
   produces a chainage CSV with strictly increasing chainage, positive
   groove counts per note, and transition zones >= one repetition distance.
   Output hash is stable across runs on the same machine and across
   supported platforms (verified in CI).
+
+### Notes
+
+> **Note (v1.1.1):** The reference speed is 60 km/h, not 50 km/h. At 50 km/h
+> the reference melody's highest two notes fall below the 30 mm
+> repetition-distance floor. 60 km/h is the canonical reference selected
+> from the published 40–60 km/h optimum; at that speed the full C4–C5
+> reference melody is feasible at 24 mm width.
 
 ## F5. Constraint checker
 - **Acceptance:** each hard rule has a failing fixture and a passing fixture.

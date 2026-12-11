@@ -19,6 +19,10 @@ MS_PER_S = 1000.0
 HZ_PER_KHZ = 1000.0
 KHZ_PER_HZ = 0.001
 
+# Reference speed for CSV-writer determinism tests, not canonical layout acceptance.
+# The canonical acceptance speed is 60 km/h (SPEC F4). At 50 km/h the C4-C5
+# reference melody is infeasible under the 30 mm floor; this constant remains
+# for regression coverage of the CSV writer.
 REFERENCE_SPEED_M_S = 50_000.0 / 3600.0
 DEFAULT_GROOVE_WIDTH_M = 0.024
 DEFAULT_GROOVE_DEPTH_M = 0.004

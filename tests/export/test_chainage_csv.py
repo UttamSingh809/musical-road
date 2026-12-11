@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from audio_musical_road.constraints.checker import check_layout
+from audio_musical_road.constraints.rules import DesignParameters
 from audio_musical_road.export.chainage_csv import CHAINAGE_HEADER, write_chainage_csv
 from audio_musical_road.geometry.layout import compile_layout
 from audio_musical_road.melody.ingest import read_melody_csv
@@ -14,6 +16,8 @@ from audio_musical_road.physics.units import (
     DEFAULT_GROOVE_DEPTH_M,
     DEFAULT_GROOVE_WIDTH_M,
     REFERENCE_SPEED_M_S,
+    kmh_to_m_s,
+    mm_to_m,
 )
 
 
@@ -189,8 +193,15 @@ def test_sha256_is_stable_across_runs() -> None:
         temp_path2.unlink(missing_ok=True)
 
 
-def test_golden_hash_reference_melody_at_50kmh() -> None:
-    """Test that the chainage CSV hash matches the golden hash."""
+def test_chainage_writer_deterministic_for_50kmh_reference() -> None:
+    """Verifies the chainage CSV writer produces deterministic output for the
+    reference melody at 50 km/h.
+
+    Note: at 50 km/h the reference melody is infeasible under the
+    `repetition_distance_min` hard constraint (segments ref_07 and ref_08).
+    This test exercises the writer, not acceptance;
+    `test_golden_hash_reference_melody_at_60kmh` is the canonical acceptance test.
+    """
     melody = read_melody_csv(Path("examples/reference_melody.csv"))
     layout = compile_layout(
         melody=melody,
@@ -206,13 +217,42 @@ def test_golden_hash_reference_melody_at_50kmh() -> None:
     try:
         hash_val = write_chainage_csv(layout, temp_path, overwrite=True)
 
-        # Read golden hash from fixture
-        golden_path = Path("tests/fixtures/reference_chainage.sha256")
-        if golden_path.exists():
-            golden_hash = golden_path.read_text(encoding="utf-8").strip()
-            assert hash_val == golden_hash, f"Hash mismatch: {hash_val} != {golden_hash}"
-        else:
-            # First run - write the golden hash for future runs
-            golden_path.write_text(hash_val + "\n", encoding="utf-8")
+        golden_path = Path("tests/fixtures/chainage_writer_50kmh.sha256")
+        golden_hash = golden_path.read_text(encoding="utf-8").strip()
+        assert hash_val == golden_hash, f"Hash mismatch: {hash_val} != {golden_hash}"
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def test_golden_hash_reference_melody_at_60kmh() -> None:
+    """Canonical acceptance for the reference melody at 60 km/h."""
+    melody = read_melody_csv(Path("examples/reference_melody.csv"))
+    speed_m_s = kmh_to_m_s(60)
+    groove_width_m = mm_to_m(24)
+    groove_depth_m = mm_to_m(4)
+    layout = compile_layout(
+        melody=melody,
+        speed_m_s=speed_m_s,
+        groove_width_m=groove_width_m,
+        depth_m=groove_depth_m,
+        calibration_factor=DEFAULT_CALIBRATION_FACTOR,
+    )
+    params = DesignParameters(
+        target_speed_m_s=speed_m_s,
+        groove_width_m=groove_width_m,
+        groove_depth_m=groove_depth_m,
+        road_length_budget_m=None,
+    )
+    report = check_layout(layout, params, melody)
+    assert report.hard_failures == ()
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        chainage_path = Path(tmp_dir) / "chainage.csv"
+        writer_hash = write_chainage_csv(layout, chainage_path)
+        actual_hash = hashlib.sha256(chainage_path.read_bytes()).hexdigest()
+        expected_hash = (
+            Path("tests/fixtures/reference_chainage.sha256").read_text(encoding="utf-8").strip()
+        )
+
+    assert actual_hash == writer_hash
+    assert actual_hash == expected_hash

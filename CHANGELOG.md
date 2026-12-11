@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revision has been applied.
 
 ### Dependencies
+- matplotlib>=3.11.2 (runtime dependency for rendering and doctor checks).
 - pandas>=2.2 (analysis harness only; not a runtime dependency of the CLI).
 
 ### Known limitations
@@ -59,11 +60,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version bumped to 1.0.0
 
 ### Fixed
+- Reference fixture re-baselined at 60 km/h. At 50 km/h the reference
+  melody's two highest notes (B4, C5) produce repetition distances
+  below the 30 mm manufacturability floor; 60 km/h is the correct
+  reference for a C4–C5 melody on a 24 mm-width road. SPEC.md F4
+  updated accordingly. Old fixture hash
+  69223616edb903377b643ee908264f3fd3d4ab24c17d28eb36cd43b0db616901,
+  new hash 892ffe04b8cb08649fe068a35a52388b8ae8b609245d84dba90ab366e373864b.
+  Added tests/integration/test_reference_invariant.py to prevent future drift.
 - Pre-existing type errors in validation modules (documented as known)
 - Line length issues in new code
 
 ### Security
-- No new runtime dependencies
+- Matplotlib added as a runtime dependency; no other runtime dependencies added.
 - `pip-audit` added as dev dependency
 - Doctor command checks for vulnerabilities via pip-audit (optional)
 

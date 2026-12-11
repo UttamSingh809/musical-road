@@ -98,8 +98,8 @@ def main() -> None:
         {
             "config_id": "baseline",
             "target_speed_kmh": f"{target_speed_m_s * 3.6:.1f}",
-"spacing_mm": f"{nominal_spacing_m * 1000:.9f}",
-                "width_mm": "24",
+            "spacing_mm": f"{nominal_spacing_m * 1000:.9f}",
+            "width_mm": "24",
             "depth_mm": f"{depth_value_m * 1000:.1f}",
             "predicted_frequency_hz": f"{baseline_prediction:.9f}",
             "sensitivity_rank": "baseline — matches reference project",

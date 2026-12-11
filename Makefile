@@ -1,4 +1,4 @@
-.PHONY: install test test-fast lint format format-check typecheck ci reproduce docker-build docker-test clean
+.PHONY: install test test-fast check-reference lint format format-check typecheck ci reproduce docker-build docker-test clean
 
 # Install all dependencies including dev
 install:
@@ -7,6 +7,10 @@ install:
 # Run fast tests (exclude slow)
 test-fast:
 	uv run pytest -q -m "not slow"
+
+# Verify frozen reference fixtures
+check-reference:
+	uv run pytest -m reference -q
 
 # Run all tests
 test:
@@ -63,6 +67,7 @@ help:
 	@echo "  install       - Install all dependencies"
 	@echo "  test          - Run all tests"
 	@echo "  test-fast     - Run tests excluding slow ones"
+	@echo "  check-reference - Verify frozen reference fixtures"
 	@echo "  lint          - Run ruff linter"
 	@echo "  format        - Format code with ruff"
 	@echo "  format-check  - Check formatting without changes"
