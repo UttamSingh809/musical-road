@@ -67,7 +67,7 @@ jobs:
         run: uv run pytest -q
 
       - name: Run reproduce check
-        run: uv run road reproduce examples/reference_project.json
+        run: uv run road reproduce examples/reference_project/project.json
 
   test-full:
     name: Test Full (with slow tests)
