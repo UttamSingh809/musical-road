@@ -82,6 +82,7 @@ def _is_typed_exception(exc: ast.expr) -> bool:
         "UnresolvableError",
         "DoctorError",
         "UnknownEstimatorError",
+        "ConfirmationRequiredError",
     }
     if name in typed_exceptions:
         return True

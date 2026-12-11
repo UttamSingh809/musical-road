@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import hashlib
-import os
+from datetime import timezone
+from importlib.metadata import version
+from io import StringIO
 from pathlib import Path
+from uuid import UUID
 
 import ezdxf
+from ezdxf.document import CREATED_BY_EZDXF, WRITTEN_BY_EZDXF
+from ezdxf.entities.mtext import MText
+from ezdxf.lldxf.tagwriter import TagWriter
 
 from audio_musical_road.errors import MusicalRoadError
 from audio_musical_road.geometry.layout import Layout
+from audio_musical_road.project.acknowledgment import ReviewerAcknowledgment
 from audio_musical_road.project.schema import ProjectFile
 from audio_musical_road.safety import get_safety_banner
 
@@ -17,8 +24,8 @@ PROPOSAL_LAYER_PREFIX = "PROPOSAL_"
 
 def write_dxf(
     project: ProjectFile,
-    layout: Layout,
-    acknowledgment: object,
+    layout: Layout | None,
+    acknowledgment: ReviewerAcknowledgment,
     path: Path,
     *,
     overwrite: bool = False,
@@ -77,7 +84,8 @@ def write_dxf(
         # Do not write the file; raise before any I/O
         raise MusicalRoadError(
             "Acknowledgment project hash mismatch",
-            f"acknowledged_project_hash={acknowledged_acknowledged_project_hash[:12]}..."
+            f"acknowledged_project_hash="
+            f"{acknowledgment.acknowledged_project_hash[:12]}..."
             f", project.project_hash={project.project_hash[:12]}...",
         )
     # Note: the full banner check is performed by the CLI before calling
@@ -96,7 +104,7 @@ def write_dxf(
     # $TDCREATE and $TDUPDATE: set to project created_utc so the DXF is
     # deterministic given the same project. ezdxf normally writes a timestamp;
     # we override it.
-    created_str = project.created_utc.isoformat()
+    created_str = str(project.created_utc.replace(tzinfo=timezone.utc).timestamp())  # noqa: UP017
     doc.header["$TDCREATE"] = created_str
     doc.header["$TDUPDATE"] = created_str
 
@@ -104,22 +112,18 @@ def write_dxf(
     # ezdxf generates GUIDs by default; we replace them with hashes derived from
     # project.project_hash so the output is stable across runs and platforms.
     # We use the first 32 hex chars of the SHA-256 of the project hash as the GUID.
-    fingerprint_guid = (
-        project.project_hash[:32] if len(project.project_hash) >= 32 else project.project_hash
-    )
-    version_guid = fingerprint_guid
+    fingerprint_guid = f"{{{str(UUID(project.project_hash[:32])).upper()}}}"
     doc.header["$FINGERPRINTGUID"] = fingerprint_guid
-    doc.header["$VERSIONGUID"] = version_guid
+    doc.header["$VERSIONGUID"] = fingerprint_guid
 
-    # Ensure every entity we write is on a PROPOSAL_ layer.
+    # Ensure every entity we write is on a PROPOSAL-prefixed layer.
     # We add the PROPOSAL layer explicitly.
     if PROPOSAL_LAYER not in doc.layers:
         doc.layers.add(PROPOSAL_LAYER)
 
     # We also add layer names that will be used for grooves and transitions.
     # We pre-create them so they exist.
-    # The exact names include the segment_id, but the layer name must start
-    # with PROPOSAL_ per the specification.
+    # Groove and transition layers start with PROPOSAL_.
 
     # ---- Layout parameters ----
     # Lane half-width: default assumption for groove spacing.
@@ -127,24 +131,20 @@ def write_dxf(
     # value based on the groove width. In a real deployment this would come
     # from project parameters; for the adapter we use groove_width / 2 as a
     # minimal passable value, clamped to 0.5 m minimum.
-    groove_width_m = layout.groove_width_m if layout.groove_width_m else 0.025
+    groove_width_m = (
+        getattr(layout, "groove_width_m", None) or 0.025 if layout is not None else 0.025
+    )
     lane_half_m = max(groove_width_m / 2, 0.5)
 
-    # Ensure the PROPOSAL layer exists and is the default for our entities.
-    doc.active_layer = PROPOSAL_LAYER
-
     # Collect all layer names we will use so we can pre-create them.
-    used_layers: set[str] = {PROPOSAL_LAYER}
-
     # Groove layers: PROPOSAL_GROOVE_<segment_id>
-    for segment in layout.segments:
-        groove_layer_name = f"PROPOSAL_GROOVE_{segment.segment_id}"
-        used_layers.add(groove_layer_name)
-        if groove_layer_name not in doc.layers:
-            doc.layers.add(groove_layer_name)
+    if layout is not None:
+        for segment in layout.segments:
+            groove_layer_name = f"PROPOSAL_GROOVE_{segment.segment_id}"
+            if groove_layer_name not in doc.layers:
+                doc.layers.add(groove_layer_name)
 
     # Transition layer
-    used_layers.add("PROPOSAL_TRANSITION")
     if "PROPOSAL_TRANSITION" not in doc.layers:
         doc.layers.add("PROPOSAL_TRANSITION")
 
@@ -153,7 +153,7 @@ def write_dxf(
 
     # Text entity at (0, 0) with the safety banner
     banner_text = get_safety_banner()
-    banner_entity = doc.modelspace().add_text(
+    doc.modelspace().add_text(
         banner_text,
         dxfattribs={
             "layer": PROPOSAL_LAYER,
@@ -162,18 +162,15 @@ def write_dxf(
             "rotation": 0.0,
         },
     )
-    # ezdxf's add_text returns a DXFText entity; we store a reference but
-    # do not need its API beyond what modelspace() provides.
-
     # Text entity at (0, -0.5) with reviewer metadata
     # The acknowledgment fields are provided by the caller. We embed the
     # reviewer name, role, and datetime in the text.
     reviewer_line = (
         f"Reviewer: {acknowledgment.reviewer_name} "
         f"({acknowledgment.reviewer_role}), "
-        f"acknowledged {acknowledged_acknowledged_utc.isoformat()}"
+        f"acknowledged {acknowledgment.acknowledged_utc.isoformat()}"
     )
-    reviewer_entity = doc.modelspace().add_text(
+    doc.modelspace().add_text(
         reviewer_line,
         dxfattribs={
             "layer": PROPOSAL_LAYER,
@@ -184,69 +181,63 @@ def write_dxf(
     )
 
     # ---- Write groove LINE entities ----
-    for segment in layout.segments:
-        groove_layer_name = f"PROPOSAL_GROOVE_{segment.segment_id}"
+    if layout is not None:
+        for segment in layout.segments:
+            groove_layer_name = f"PROPOSAL_GROOVE_{segment.segment_id}"
 
-        # Each groove is a LINE at the segment's chainage,
-        # from Y=-lane_half to Y=+lane_half at Z=0
-        for groove in segment.grooves:
-            chainage_x = groove.chainage_m
+            # Each groove is a LINE at the segment's chainage,
+            # from Y=-lane_half to Y=+lane_half at Z=0
+            for groove in segment.grooves:
+                chainage_x = groove.chainage_m
 
-            line_entity = doc.modelspace().add_line(
-                start=(chainage_x, -lane_half_m, 0.0),
-                end=(chainage_x, lane_half_m, 0.0),
-                dxfattribs={
-                    "layer": groove_layer_name,
-                },
-            )
+                doc.modelspace().add_line(
+                    start=(chainage_x, -lane_half_m, 0.0),
+                    end=(chainage_x, lane_half_m, 0.0),
+                    dxfattribs={
+                        "layer": groove_layer_name,
+                    },
+                )
 
     # ---- Write transition LINE entities ----
     transition_layer_name = "PROPOSAL_TRANSITION"
-    for transition in layout.transitions:
-        # Transition LINE marking the boundary
-        start_x = transition.start_chainage_m
-        end_x = transition.end_chainage_m
+    if layout is not None:
+        for transition in layout.transitions:
+            # Transition LINE marking the boundary
+            start_x = transition.start_chainage_m
+            end_x = transition.end_chainage_m
 
-        line_entity = doc.modelspace().add_line(
-            start=(start_x, -lane_half_m, 0.0),
-            end=(end_x, -lane_half_m, 0.0),
-            dxfattribs={
-                "layer": transition_layer_name,
-            },
-        )
+            doc.modelspace().add_line(
+                start=(start_x, -lane_half_m, 0.0),
+                end=(end_x, -lane_half_m, 0.0),
+                dxfattribs={
+                    "layer": transition_layer_name,
+                },
+            )
 
     # ---- Post-condition validation: walk all entities ----
-    violations: list[tuple[str, str]] = []
+    violations: list[tuple[str, str, str]] = []
 
-    # Walk modelspace
-    for entity in doc.modelspace():
-        layer = entity.dxf.layer
-        if not layer.startswith(PROPOSAL_LAYER_PREFIX):
-            violations.append(("modelspace", layer, entity.dxftype()))
-
-    # Walk all block entities (if any)
-    for block_name in doc.blocks:
-        block = doc.blocks[block_name]
-        for entity in block:
+    for location, entities in [
+        ("modelspace", doc.modelspace()),
+        *[(f"block {block.name}", block) for block in doc.blocks],
+    ]:
+        for entity in entities:
             layer = entity.dxf.layer
-            if not layer.startswith(PROPOSAL_LAYER_PREFIX):
-                violations.append((f"block {block_name}", layer, entity.dxftype()))
+            entity_type = entity.dxftype()
+            if not layer.startswith(PROPOSAL_LAYER):
+                violations.append((location, layer, entity_type))
+            if entity_type in {"DIMENSION", "INSERT", "ATTRIB"} or (
+                isinstance(entity, MText) and entity.text != banner_text
+            ):
+                violations.append((location, layer, entity_type))
 
     # Assert at least one entity on exactly "PROPOSAL"
-    has_proposal_layer = any(
-        entity.dxf.layer == PROPOSAL_LAYER
-        for entity in doc.modelspace()
-    )
+    has_proposal_layer = any(entity.dxf.layer == PROPOSAL_LAYER for entity in doc.modelspace())
     # Also check blocks
     if not has_proposal_layer:
-        for block_name in doc.blocks:
-            block = doc.blocks[block_name]
-            for entity in block:
-                if entity.dxf.layer == PROPOSAL_LAYER:
-                    has_proposal_layer = True
-                    break
-            if has_proposal_layer:
-                break
+        has_proposal_layer = any(
+            entity.dxf.layer == PROPOSAL_LAYER for block in doc.blocks for entity in block
+        )
 
     if not has_proposal_layer:
         violations.append(("none", "no entity on layer 'PROPOSAL'", "N/A"))
@@ -254,27 +245,44 @@ def write_dxf(
     if violations:
         # Delete the file and raise
         try:
-            if path.exists():
-                path.unlink()
-        except Exception:
-            pass
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise MusicalRoadError(
+                "DXF post-condition failed and output cleanup failed",
+                f"Could not remove invalid DXF at {path}: {exc}",
+            ) from exc
         # Report the first violation
         v = violations[0]
         raise MusicalRoadError(
-            "DXF entity not on PROPOSAL_ layer",
+            "DXF post-condition violation",
             f"Violation: {v[0]} entity on layer '{v[1]}' of type {v[2]}",
         )
 
     # ---- Write the DXF file and compute hash ----
     try:
-        dxf_bytes = doc.write()
+        doc.commit_pending_changes()
+        doc.update_all()
+        doc.header["$TDUPDATE"] = created_str
+        doc.header["$FINGERPRINTGUID"] = fingerprint_guid
+        doc.header["$VERSIONGUID"] = fingerprint_guid
+        metadata = doc.ezdxf_metadata()
+        metadata_value = f"{version('ezdxf')} @ {project.created_utc.isoformat()}"
+        metadata[CREATED_BY_EZDXF] = metadata_value
+        metadata[WRITTEN_BY_EZDXF] = metadata_value
+
+        dxf_stream = StringIO()
+        tagwriter = TagWriter(dxf_stream, write_handles=True, dxfversion=doc.dxfversion)
+        doc.export_sections(tagwriter)
+        dxf_bytes = doc.encode(dxf_stream.getvalue())
     except Exception as exc:
         # Clean up on write failure
         try:
-            if path.exists():
-                path.unlink()
-        except Exception:
-            pass
+            path.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            raise MusicalRoadError(
+                "Failed to write DXF file and clean up partial output",
+                f"Could not remove {path}: {cleanup_error}",
+            ) from cleanup_error
         raise MusicalRoadError(
             "Failed to write DXF file",
             f"ezdxf write() raised: {exc}",
@@ -284,6 +292,20 @@ def write_dxf(
     sha256_hash = hashlib.sha256(dxf_bytes).hexdigest()
 
     # Write to file
-    path.write_bytes(dxf_bytes)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(dxf_bytes)
+    except OSError as exc:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            raise MusicalRoadError(
+                "Failed to write DXF file and clean up partial output",
+                f"Could not remove {path}: {cleanup_error}",
+            ) from cleanup_error
+        raise MusicalRoadError(
+            "Failed to write DXF file",
+            f"Could not write {path}: {exc}",
+        ) from exc
 
     return sha256_hash

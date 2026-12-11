@@ -11,13 +11,13 @@ The DXF export (`road export --format dxf`) produces a **review medium** — a D
 The DXF contains only:
 - LINE entities for groove positions
 - TEXT entities for the safety banner and reviewer metadata
-- All entities on layers prefixed with `PROPOSAL_`
+- All entities on layers prefixed with `PROPOSAL`
 
 The DXF does **not** contain:
 - Dimensions, blocks, annotations, attributes
 - Materials, tolerances, construction sequencing
 - Quantities or bill of materials
-- Any entity on a layer not prefixed with `PROPOSAL_`
+- Any entity on a layer not prefixed with `PROPOSAL`
 
 ---
 
@@ -26,9 +26,9 @@ The DXF does **not** contain:
 DXF export is **only** permitted when all four conditions hold:
 
 1. **Mandatory PROPOSAL layer with safety banner**
-   - Every entity is on a layer whose name begins with `PROPOSAL_`
+   - Every entity is on a layer whose name begins with `PROPOSAL`
    - The `PROPOSAL` layer contains a TEXT entity with the full safety banner
-   - There is no code path that writes an entity on a layer not prefixed by `PROPOSAL_`
+   - There is no code path that writes an entity on a layer not prefixed by `PROPOSAL`
    - There is no CLI flag that suppresses the prefix
 
 2. **Signed reviewer acknowledgment**
@@ -125,7 +125,7 @@ reviewer: Jane Smith (civil engineer)
 | `PROPOSAL_GROOVE_<segment_id>` | Groove LINE entities for each segment |
 | `PROPOSAL_TRANSITION` | Transition boundary LINE entities |
 
-Every layer name begins with `PROPOSAL_` (case-sensitive).
+Every layer name begins with `PROPOSAL` (case-sensitive).
 
 ### 4.3 Entity types
 - **LINE**: Groove positions (from Y=-lane_half to Y=+lane_half at each chainage)
@@ -152,7 +152,7 @@ And a second TEXT entity at (0, -0.5) with:
 - Tolerances or geometric dimensioning & tolerancing (GD&T)
 - Construction sequencing or phasing
 - Quantities, areas, volumes, or bill of materials
-- Any entity on a layer not prefixed with `PROPOSAL_`
+- Any entity on a layer not prefixed with `PROPOSAL`
 
 ---
 
@@ -162,7 +162,7 @@ And a second TEXT entity at (0, -0.5) with:
 2. **Check the PROPOSAL layer** — Verify the safety banner text is present at (0, 0).
 3. **Verify reviewer metadata** — Confirm the reviewer name, role, and timestamp match the acknowledgment record.
 4. **Inspect groove geometry** — Grooves appear as LINE entities spanning the lane width at each chainage. Transitions appear as lines on `PROPOSAL_TRANSITION`.
-5. **Confirm no unauthorized entities** — Run the verification script (Section 7) to ensure every entity is on a `PROPOSAL_*` layer and no forbidden entity types exist.
+5. **Confirm no unauthorized entities** — Run the verification script (Section 7) to ensure every entity is on a layer prefixed with `PROPOSAL` and no forbidden entity types exist.
 
 ---
 

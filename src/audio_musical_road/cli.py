@@ -17,12 +17,12 @@ from audio_musical_road.constraints import (
 from audio_musical_road.errors import (
     ConfirmationRequiredError,
     DoctorError,
-    MissingFileError,
-    ReproducibilityError,
+    MusicalRoadError,
 )
+from audio_musical_road.export import write_chainage_csv
 from audio_musical_road.export.dxf import write_dxf
 from audio_musical_road.export.svg import render_svg
-from audio_musical_road.melody.ingest import read_melody
+from audio_musical_road.geometry.layout import compile_layout
 from audio_musical_road.melody.ingest import read_melody
 from audio_musical_road.physics.calibration import DEFAULT_CALIBRATION_FACTOR
 from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
@@ -558,7 +558,6 @@ def export_cmd(
     from pathlib import Path
 
     from audio_musical_road.project.acknowledgment import (
-        ReviewerAcknowledgment,
         read_acknowledgment,
         verify_acknowledgment,
     )
@@ -627,8 +626,7 @@ def export_cmd(
                 err=True,
             )
             typer.echo(
-                "Remedy: read docs/dxf-export.md, create an "
-                "acknowledgment record, and rerun.",
+                "Remedy: read docs/dxf-export.md, create an acknowledgment record, and rerun.",
                 err=True,
             )
             raise typer.Exit(code=1)
@@ -645,34 +643,33 @@ def export_cmd(
             ack = read_acknowledgment(ack_path)
         except ConfirmationRequiredError as exc:
             typer.echo(
-                f"ERROR  ConfirmationRequiredError",
+                "ERROR  ConfirmationRequiredError",
                 err=True,
             )
             typer.echo(
                 f"DXF export failed: {exc}",
                 err=True,
             )
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=1) from None
 
         # Verify the acknowledgment matches the project
         try:
             verify_acknowledgment(ack, project)
         except ConfirmationRequiredError as exc:
             typer.echo(
-                f"ERROR  ConfirmationRequiredError",
+                "ERROR  ConfirmationRequiredError",
                 err=True,
             )
             typer.echo(
                 f"DXF export failed: {exc}",
                 err=True,
             )
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=1) from None
 
         # Call reproduce() with strict=True before DXF export.
         # This is a precondition: the CLI does this.
-        from audio_musical_road.project.reproduce import reproduce
 
-        reproduce_result = reproduce(project_path, strict=True)
+        reproduce_result = reproduce(project_file, strict=True)
         if not reproduce_result.matched:
             typer.echo(
                 "ERROR  ReproducibilityError",
@@ -686,26 +683,28 @@ def export_cmd(
             raise typer.Exit(code=1)
 
         # Write the DXF
-        from audio_musical_road.export.dxf import write_dxf
+        output_dir = Path(out)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        dxf_path = output_dir / "layout.dxf"
 
         try:
             dxf_hash = write_dxf(
                 project=project,
                 layout=layout,
                 acknowledgment=ack,
-                path=Path(out) / "layout.dxf",
+                path=dxf_path,
                 overwrite=force,
             )
         except MusicalRoadError as exc:
             typer.echo(
-                f"ERROR  DXF export failed",
+                "ERROR  DXF export failed",
                 err=True,
             )
             typer.echo(f"{exc}", err=True)
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=1) from None
 
         # Print success message and reviewer info to stderr for auditable shell history
-        typer.echo(f"exported {Path(out) / 'layout.dxf'} (sha256 {dxf_hash})")
+        typer.echo(f"exported {dxf_path} (sha256 {dxf_hash})")
         typer.echo(
             f"reviewer: {ack.reviewer_name} ({ack.reviewer_role})",
             err=True,
