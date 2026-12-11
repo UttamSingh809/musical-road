@@ -28,7 +28,7 @@ def _default_serializer(obj: Any) -> Any:
         return str(obj)
     if isinstance(obj, Enum):
         return obj.value
-    if is_dataclass(obj):
+    if is_dataclass(obj) and not isinstance(obj, type):
         return asdict(obj)
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 

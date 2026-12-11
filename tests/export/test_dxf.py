@@ -105,7 +105,8 @@ class TestWriteDxfEveryEntityOnProposalLayer:
             return doc
 
         monkeypatch.setattr(
-            "audio_musical_road.export.dxf.ezdxf.new", create_document_with_invalid_layer
+            "audio_musical_road.export.dxf.new_dxf_document",
+            create_document_with_invalid_layer,
         )
 
         with pytest.raises(MusicalRoadError, match="DXF post-condition violation"):
@@ -154,7 +155,8 @@ class TestWriteDxfContainsNoForbiddenEntities:
             return doc
 
         monkeypatch.setattr(
-            "audio_musical_road.export.dxf.ezdxf.new", create_document_with_invalid_mtext
+            "audio_musical_road.export.dxf.new_dxf_document",
+            create_document_with_invalid_mtext,
         )
 
         with pytest.raises(MusicalRoadError, match="DXF post-condition violation"):

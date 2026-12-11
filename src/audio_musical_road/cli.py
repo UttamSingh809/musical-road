@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import ParamSpec, TypeVar
 
 import typer
 
@@ -45,11 +48,14 @@ app = typer.Typer(
     help="Audio-to-Musical-Road Engineering System",
 )
 
+P = ParamSpec("P")
+R = TypeVar("R")
 
-def _run_command(func):
+
+def _run_command(func: Callable[P, R]) -> Callable[P, R]:
     """Decorator to wrap CLI commands with standardized error handling."""
 
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
             return func(*args, **kwargs)
         except typer.Exit:
@@ -1139,7 +1145,7 @@ def validation_fem_export(
             typer.echo(f"Written: {out_file}")
     elif format == "json":
         # Export all packets as JSON
-        packets_data = []
+        packets_data: list[dict[str, object]] = []
         for packet in packets:
             packets_data.append(
                 {
@@ -1205,7 +1211,6 @@ def validation_report(
         sigma_spacing_mm: Spacing uncertainty in mm.
         tol_multiplier: Benchmark tolerance multiplier.
     """
-    from datetime import datetime
     from pathlib import Path
 
     from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
@@ -1252,7 +1257,7 @@ def validation_report(
     )
 
     # Run sensitivity analysis
-    sensitivity_results = []
+    sensitivity_results: list[SensitivityResult] = []
     for segment in layout.segments:
         sweeps = (
             sweep_speed(
@@ -1325,7 +1330,7 @@ def validation_report(
     fem_packets = create_fem_packets_from_layout(layout)
 
     # Generate report
-    generated_utc = datetime.utcnow().isoformat() + "Z"
+    generated_utc = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     # Use source path as project name since ProjectFile doesn't have project_name
     project_name = Path(project.source.source_path).stem
     report = generate_report(

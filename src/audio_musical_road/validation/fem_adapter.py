@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+from audio_musical_road.geometry.layout import Layout
+
 
 @dataclass(frozen=True)
 class FEMMaterial:
@@ -117,7 +119,7 @@ def create_fem_packet(
 
 
 def create_fem_packets_from_layout(
-    layout,
+    layout: Layout,
     material: FEMMaterial | None = None,
 ) -> tuple[FEMPacket, ...]:
     """Create FEM packets for all segments in a layout.
@@ -129,7 +131,7 @@ def create_fem_packets_from_layout(
     Returns:
         Tuple of FEMPacket, one per segment.
     """
-    packets = []
+    packets: list[FEMPacket] = []
     for segment in layout.segments:
         # Compute clear spacing from repetition distance and groove width
         groove_spacing_m = segment.repetition_distance_m - segment.spacing_m

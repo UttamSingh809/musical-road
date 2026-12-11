@@ -5,11 +5,12 @@ from datetime import timezone
 from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
+from typing import Protocol, cast
 from uuid import UUID
 
-import ezdxf
-from ezdxf.document import CREATED_BY_EZDXF, WRITTEN_BY_EZDXF
+from ezdxf.document import CREATED_BY_EZDXF, WRITTEN_BY_EZDXF, Drawing
 from ezdxf.entities.mtext import MText
+from ezdxf.filemanagement import new as new_dxf_document
 from ezdxf.lldxf.tagwriter import TagWriter
 
 from audio_musical_road.errors import MusicalRoadError
@@ -20,6 +21,23 @@ from audio_musical_road.safety import get_safety_banner
 
 PROPOSAL_LAYER = "PROPOSAL"
 PROPOSAL_LAYER_PREFIX = "PROPOSAL_"
+
+
+class _ModelspaceWriter(Protocol):
+    def add_text(self, text: str, dxfattribs: dict[str, object]) -> object: ...
+
+    def add_line(
+        self,
+        start: tuple[float, float, float],
+        end: tuple[float, float, float],
+        dxfattribs: dict[str, object],
+    ) -> object: ...
+
+
+class _LayerTableWriter(Protocol):
+    def __contains__(self, name: str) -> bool: ...
+
+    def add(self, name: str) -> object: ...
 
 
 def write_dxf(
@@ -93,12 +111,14 @@ def write_dxf(
 
     # ---- Build the DXF document ----
     try:
-        doc = ezdxf.new("R2010")
+        doc: Drawing = new_dxf_document("R2010")
     except Exception as exc:
         raise MusicalRoadError(
             "Failed to create DXF document",
             f"ezdxf new() raised: {exc}",
         ) from exc
+    modelspace = cast(_ModelspaceWriter, doc.modelspace())
+    layers = cast(_LayerTableWriter, doc.layers)
 
     # ---- Determinism: set header fields from project metadata ----
     # $TDCREATE and $TDUPDATE: set to project created_utc so the DXF is
@@ -118,8 +138,8 @@ def write_dxf(
 
     # Ensure every entity we write is on a PROPOSAL-prefixed layer.
     # We add the PROPOSAL layer explicitly.
-    if PROPOSAL_LAYER not in doc.layers:
-        doc.layers.add(PROPOSAL_LAYER)
+    if PROPOSAL_LAYER not in layers:
+        layers.add(PROPOSAL_LAYER)
 
     # We also add layer names that will be used for grooves and transitions.
     # We pre-create them so they exist.
@@ -141,19 +161,19 @@ def write_dxf(
     if layout is not None:
         for segment in layout.segments:
             groove_layer_name = f"PROPOSAL_GROOVE_{segment.segment_id}"
-            if groove_layer_name not in doc.layers:
-                doc.layers.add(groove_layer_name)
+            if groove_layer_name not in layers:
+                layers.add(groove_layer_name)
 
     # Transition layer
-    if "PROPOSAL_TRANSITION" not in doc.layers:
-        doc.layers.add("PROPOSAL_TRANSITION")
+    if "PROPOSAL_TRANSITION" not in layers:
+        layers.add("PROPOSAL_TRANSITION")
 
     # ---- Set up the PROPOSAL layer with banner and metadata text ----
     # We add entities to the PROPOSAL layer.
 
     # Text entity at (0, 0) with the safety banner
     banner_text = get_safety_banner()
-    doc.modelspace().add_text(
+    modelspace.add_text(
         banner_text,
         dxfattribs={
             "layer": PROPOSAL_LAYER,
@@ -170,7 +190,7 @@ def write_dxf(
         f"({acknowledgment.reviewer_role}), "
         f"acknowledged {acknowledgment.acknowledged_utc.isoformat()}"
     )
-    doc.modelspace().add_text(
+    modelspace.add_text(
         reviewer_line,
         dxfattribs={
             "layer": PROPOSAL_LAYER,
@@ -190,7 +210,7 @@ def write_dxf(
             for groove in segment.grooves:
                 chainage_x = groove.chainage_m
 
-                doc.modelspace().add_line(
+                modelspace.add_line(
                     start=(chainage_x, -lane_half_m, 0.0),
                     end=(chainage_x, lane_half_m, 0.0),
                     dxfattribs={
@@ -206,7 +226,7 @@ def write_dxf(
             start_x = transition.start_chainage_m
             end_x = transition.end_chainage_m
 
-            doc.modelspace().add_line(
+            modelspace.add_line(
                 start=(start_x, -lane_half_m, 0.0),
                 end=(end_x, -lane_half_m, 0.0),
                 dxfattribs={

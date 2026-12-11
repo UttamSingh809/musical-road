@@ -302,7 +302,7 @@ def reproduce(
 
     if actual_project_hash != project.project_hash:
         # Find which link mismatched
-        mismatched = []
+        mismatched: list[str] = []
         if actual_source_hash != project.source.source_hash:
             mismatched.append("source.source_hash")
         if actual_geometry_hash != project.geometry_hash:

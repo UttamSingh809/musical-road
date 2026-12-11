@@ -2,14 +2,38 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+import math
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Protocol, cast
 from uuid import uuid4
 
+import librosa
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from audio_musical_road.errors import UnitMismatchError
 from audio_musical_road.geometry.layout import Layout
 from audio_musical_road.melody.schemas import Melody, MusicalEvent
+
+
+class _LibrosaLoad(Protocol):
+    def __call__(
+        self,
+        path: str,
+        *,
+        sr: None,
+        mono: bool,
+        dtype: type[np.float32],
+    ) -> tuple[np.ndarray, int]: ...
+
+
+_librosa_load = cast(_LibrosaLoad, librosa.load)
+
+
+def _utc_timestamp_now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
 
 """Project file schemas for persistence and provenance.
 
@@ -38,7 +62,7 @@ class TranscriptionSession(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(default_factory=lambda: f"ts_{uuid4().hex[:8]}")
-    timestamp_utc: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
+    timestamp_utc: str = Field(default_factory=_utc_timestamp_now)
     estimator_name: str
     estimator_version: str
     parameters: dict[str, float | int | str]
@@ -70,8 +94,8 @@ class ProjectFile(BaseModel):
 
     # Project metadata
     project_id: str = Field(default_factory=lambda: f"proj_{uuid4().hex[:8]}")
-    created_utc: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
-    modified_utc: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
+    created_utc: str = Field(default_factory=_utc_timestamp_now)
+    modified_utc: str = Field(default_factory=_utc_timestamp_now)
     schema_version: int = 1
     title: str = ""
     description: str = ""
@@ -109,9 +133,7 @@ class ProjectFile(BaseModel):
         sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
 
         # Get audio info via librosa
-        import librosa
-
-        y, sr = librosa.load(str(path), sr=None, mono=False)
+        y, sr = _librosa_load(str(path), sr=None, mono=False, dtype=np.float32)
         duration_s = librosa.get_duration(y=y, sr=sr)
         channels = 1 if y.ndim == 1 else y.shape[0]
 
@@ -123,11 +145,14 @@ class ProjectFile(BaseModel):
         file_size = path.stat().st_size
 
         audio_id = f"aud_{uuid4().hex[:8]}"
+        if not math.isfinite(sr) or sr <= 0 or int(sr) != sr:
+            raise UnitMismatchError("sample_rate_hz", "positive integer", str(sr))
+        sample_rate_hz = int(sr)
         source = AudioSource(
             path=str(path.absolute()),
             sha256=sha256,
             duration_s=duration_s,
-            sample_rate_hz=sr,
+            sample_rate_hz=sample_rate_hz,
             channels=channels,
             format=fmt,
             file_size_bytes=file_size,
@@ -166,17 +191,17 @@ class ProjectFile(BaseModel):
     def set_melody(self, melody: Melody) -> None:
         """Set the working melody (after human review)."""
         self.melody = melody
-        self.modified_utc = datetime.utcnow().isoformat() + "Z"
+        self.modified_utc = _utc_timestamp_now()
 
     def set_geometry(self, geometry: Layout) -> None:
         """Set the geometry output."""
         self.geometry = geometry
-        self.modified_utc = datetime.utcnow().isoformat() + "Z"
+        self.modified_utc = _utc_timestamp_now()
 
     def set_csv_export(self, result: CSVExportResult) -> None:
         """Set the CSV export result."""
         self.csv_export = result
-        self.modified_utc = datetime.utcnow().isoformat() + "Z"
+        self.modified_utc = _utc_timestamp_now()
 
     def to_json(self, path: Path, indent: int = 2) -> None:
         """Write project file to JSON."""
@@ -195,7 +220,7 @@ class ProjectFile(BaseModel):
 
         Returns dict of audio_id -> match (True/False).
         """
-        results = {}
+        results: dict[str, bool] = {}
         for audio_id, source in self.audio_sources.items():
             try:
                 current_sha = hashlib.sha256(Path(source.path).read_bytes()).hexdigest()

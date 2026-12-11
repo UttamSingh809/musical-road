@@ -109,7 +109,7 @@ def propagate_uncertainty(
         )
 
     # Compute contributions as fractions of total relative variance
-    contributions = {}
+    contributions: dict[str, float] = {}
     if total_rel_var > 0:
         contributions["speed"] = rel_var_speed / total_rel_var
         contributions["calibration"] = rel_var_calibration / total_rel_var
@@ -145,7 +145,7 @@ def propagate_uncertainty(
     upper = f_nominal + sigma_f
 
     # Build assumptions
-    assumptions = [
+    assumptions: list[str] = [
         "first-order approximation; assumes independence of inputs",
         (
             "model assumes f = k*v/(s+w); ignores tire-road resonance "
@@ -186,7 +186,7 @@ def propagate_over_layout(
     Returns:
         Tuple of UncertaintyResult, one per segment/note.
     """
-    results = []
+    results: list[UncertaintyResult] = []
     for segment in layout.segments:
         # Use the segment's spacing (already computed)
         spacing_m = segment.spacing_m

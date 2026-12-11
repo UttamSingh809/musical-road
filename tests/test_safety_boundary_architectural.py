@@ -64,7 +64,6 @@ def _has_no_cad_module_with_keyword(
         for keyword in keywords:
             # Check for export-related usage
             if f"export.*{keyword}" in content or f"{keyword}.*export" in content:
-                line_no = content[: content.index(keyword)].count("\n") + 1
                 violations.append((str(py_file), f"potential CAD export '{keyword}'"))
     return violations
 
@@ -130,7 +129,7 @@ def test_no_public_road_authorization() -> None:
 
 
 def test_dxf_adapter_exists_with_gate() -> None:
-    """Assert export/dxf.py exists AND write_dxf requires an acknowledgment argument that has no default."""
+    """Assert export/dxf.py exists and write_dxf requires acknowledgment."""
     dxf_file = pathlib.Path("src/audio_musical_road/export/dxf.py")
     assert dxf_file.exists(), "export/dxf.py does not exist"
 
@@ -170,37 +169,33 @@ def test_dxf_adapter_writes_only_proposal_layers() -> None:
         content = f.read()
 
     # Check that the PROPOSAL_PREFIX constant exists
-    assert 'PROPOSAL_LAYER_PREFIX' in content, (
+    assert "PROPOSAL_LAYER_PREFIX" in content, (
         "PROPOSAL_LAYER_PREFIX constant not found in export/dxf.py"
     )
 
     # Check that all layer references in the file start with PROPOSAL_
     # We look for common layer assignment patterns
     import re
+
     # Find all string literals that are assigned to layer variables
     layer_assignments = re.findall(r'["\']PROPOSAL[^"\']*["\']', content)
     for layer_name in layer_assignments:
         # Strip quotes
-        clean = layer_name.strip('"\'')
-        assert clean.startswith("PROPOSAL"), (
-            f"Layer name '{clean}' does not start with 'PROPOSAL'"
-        )
+        clean = layer_name.strip("\"'")
+        assert clean.startswith("PROPOSAL"), f"Layer name '{clean}' does not start with 'PROPOSAL'"
 
     # Also check that the prefix constant is used in layer adds
-    assert 'doc.layers.add' in content, (
-        "doc.layers.add not found in export/dxf.py"
-    )
+    assert "layers.add" in content, "layer creation not found in export/dxf.py"
 
     # Also check that no layer name starts with something other than PROPOSAL_
     # Find all layer= assignments or adds
     import re
+
     layer_assignments = re.findall(r'["\']PROPOSAL[^"\']*["\']', content)
     for layer_name in layer_assignments:
         # Strip quotes
-        clean = layer_name.strip('"\'')
-        assert clean.startswith("PROPOSAL"), (
-            f"Layer name '{clean}' does not start with 'PROPOSAL'"
-        )
+        clean = layer_name.strip("\"'")
+        assert clean.startswith("PROPOSAL"), f"Layer name '{clean}' does not start with 'PROPOSAL'"
 
 
 def test_dxf_adapter_cannot_be_called_from_svg_module() -> None:
@@ -219,7 +214,7 @@ def test_dxf_adapter_cannot_be_called_from_svg_module() -> None:
 
 
 def test_dxf_adapter_does_not_accept_bypass_kwargs() -> None:
-    """Inspect write_dxf's signature; assert no kwarg named 'force', 'yes', 'skip_acknowledgment', or 'no_banner'."""
+    """Assert write_dxf rejects force, yes, skip_acknowledgment, and no_banner kwargs."""
     dxf_file = pathlib.Path("src/audio_musical_road/export/dxf.py")
     with open(dxf_file, encoding="utf-8") as f:
         content = f.read()
@@ -258,9 +253,7 @@ def test_no_dwg_or_other_cad_module_exists() -> None:
             if forbidden in name:
                 violations.append(f"{py_file}: contains '{forbidden}' in filename")
 
-    assert not violations, "Found CAD modules in src/: " + "; ".join(
-        str(v) for v in violations
-    )
+    assert not violations, "Found CAD modules in src/: " + "; ".join(str(v) for v in violations)
 
 
 def test_safety_banner_constant_exists() -> None:

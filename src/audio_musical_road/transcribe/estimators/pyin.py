@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from importlib.metadata import version
+
 import librosa
 import numpy as np
 
@@ -56,7 +58,7 @@ class PyinEstimator:
             hop_length=hop_length,
             sr_hz=sr_hz,
             estimator_name="pyin",
-            estimator_version=librosa.__version__,
+            estimator_version=version("librosa"),
             parameters={
                 "fmin_hz": fmin_hz,
                 "fmax_hz": fmax_hz,

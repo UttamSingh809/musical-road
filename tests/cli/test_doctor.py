@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from audio_musical_road.cli import app
@@ -116,10 +117,13 @@ def test_doctor_exits_4_on_failure() -> None:
 
 def test_doctor_no_fix_flag() -> None:
     """Test that --fix flag exists but is not implemented."""
-    runner = CliRunner()
-    result = runner.invoke(app, ["doctor", "--help"])
-    assert result.exit_code == 0
-    assert "--fix" in result.output
+    doctor_command = get_command(app).commands["doctor"]
+    fix_option = next(
+        (parameter for parameter in doctor_command.params if "--fix" in parameter.opts),
+        None,
+    )
+    assert fix_option is not None
+    assert "not implemented" in (fix_option.help or "").lower()
 
 
 def test_safety_banner_in_doctor_output() -> None:

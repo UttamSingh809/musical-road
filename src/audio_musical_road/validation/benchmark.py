@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+from audio_musical_road.geometry.layout import Layout
+
 
 @dataclass(frozen=True)
 class BenchmarkCase:
@@ -131,7 +133,7 @@ def compare_to_benchmarks(
         calibration_factor=calibration_factor,
     )
 
-    results = []
+    results: list[BenchmarkComparison] = []
     for bm in BENCHMARKS:
         # Only compare benchmarks with similar speed (within 20%)
         speed_ratio = abs(bm.speed_m_s - speed_m_s) / speed_m_s
@@ -164,7 +166,7 @@ def compare_to_benchmarks(
 
 
 def compare_layout_to_benchmarks(
-    layout,
+    layout: Layout,
     *,
     tol_multiplier: float = 1.0,
 ) -> tuple[BenchmarkComparison, ...]:
@@ -177,7 +179,7 @@ def compare_layout_to_benchmarks(
     Returns:
         Tuple of BenchmarkComparison for all matched benchmarks.
     """
-    all_results = []
+    all_results: list[BenchmarkComparison] = []
     for segment in layout.segments:
         spacing_m = segment.spacing_m
         width_m = segment.repetition_distance_m - spacing_m

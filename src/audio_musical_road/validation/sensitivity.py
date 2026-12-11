@@ -302,7 +302,7 @@ def compute_rankings(sweeps: tuple[SensitivitySweep, ...]) -> tuple[tuple[str, f
         Tuple of (parameter_name, metric) sorted descending by metric.
         Deterministic tie-breaking: alphabetical by parameter name.
     """
-    rankings = []
+    rankings: list[tuple[str, float]] = []
     for sweep in sweeps:
         f_nominal = sweep.predicted_frequencies_hz[len(sweep.predicted_frequencies_hz) // 2]
         f_max = max(sweep.predicted_frequencies_hz)
@@ -372,7 +372,6 @@ def compute_analytical_sensitivity(
         AnalyticalSensitivity with all partial derivatives and percent sensitivities.
     """
     denom = spacing_m + width_m
-    calibration_factor * speed_m_s / denom
 
     df_dv = calibration_factor / denom
     df_ds = -calibration_factor * speed_m_s / (denom * denom)

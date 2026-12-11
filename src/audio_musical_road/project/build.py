@@ -100,20 +100,12 @@ def build_project(
     from audio_musical_road.errors import MusicalRoadError
 
     # Validate transcribed source requirements
-    if melody.source == "transcribed":
-        if confirmation is None:
-            raise MusicalRoadError(
-                "transcribed source requires a confirmation melody",
-                "build_project",
-                "provide a confirmed melody",
-            )
-        if estimator_track is None:
-            raise MusicalRoadError(
-                "transcribed source requires an estimator track",
-                "build_project",
-                "provide the PitchTrack from transcription",
-            )
-
+    if melody.source == "transcribed" and confirmation is None:
+        raise MusicalRoadError(
+            "transcribed source requires a confirmation melody",
+            "build_project",
+            "provide a confirmed melody",
+        )
     # Validate hard failures
     if not checker_report.passed:
         raise MusicalRoadError(
@@ -141,6 +133,12 @@ def build_project(
 
     # Build source record
     if melody.source == "transcribed":
+        if estimator_track is None:
+            raise MusicalRoadError(
+                "transcribed source requires an estimator track",
+                "build_project",
+                "provide the PitchTrack from transcription",
+            )
         # For transcribed, we need the candidate and confirmation
         if confirmation is None:
             raise MusicalRoadError(

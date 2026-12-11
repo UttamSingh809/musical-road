@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol, cast
 
 import librosa
 import numpy as np
@@ -14,6 +16,30 @@ CANONICAL_SAMPLE_RATE_HZ = 44100
 CLIPPING_THRESHOLD = 1.0
 SILENCE_DBFS_THRESHOLD = -60.0
 SILENCE_MIN_DURATION_S = 0.1
+
+
+class _AmplitudeToDb(Protocol):
+    def __call__(self, samples: np.ndarray, *, ref: float) -> np.ndarray: ...
+
+
+class _LibrosaLoad(Protocol):
+    def __call__(
+        self,
+        path: str,
+        *,
+        sr: None,
+        mono: bool,
+        dtype: type[np.float32],
+    ) -> tuple[np.ndarray, int]: ...
+
+
+_librosa_load = cast(_LibrosaLoad, librosa.load)
+
+
+def _require_sample_rate_hz(sample_rate_hz: int | float) -> int:
+    if not math.isfinite(sample_rate_hz) or sample_rate_hz <= 0 or sample_rate_hz % 1 != 0:
+        raise UnitMismatchError("sample_rate_hz", "positive integer", str(sample_rate_hz))
+    return int(sample_rate_hz)
 
 
 @dataclass(frozen=True)
@@ -76,10 +102,11 @@ def _detect_silence_ranges(samples: np.ndarray, sr: int) -> tuple[tuple[float, f
     )[0]
 
     # Convert to dBFS
-    rms_db = librosa.amplitude_to_db(rms, ref=1.0)
+    amplitude_to_db = cast(_AmplitudeToDb, librosa.amplitude_to_db)
+    rms_db: np.ndarray = amplitude_to_db(rms, ref=1.0)
 
     # Find silence frames
-    is_silent = rms_db < SILENCE_DBFS_THRESHOLD
+    is_silent: np.ndarray = rms_db < SILENCE_DBFS_THRESHOLD
 
     # Convert frame indices to time
     frame_times = librosa.frames_to_time(
@@ -145,7 +172,7 @@ def inspect_audio(path: Path) -> AudioInspection:
     except (sf.SoundFileError, RuntimeError):
         # Fallback to librosa
         try:
-            samples_mono, sr = librosa.load(str(path), sr=None, mono=True, dtype=np.float32)
+            samples_mono, sr = _librosa_load(str(path), sr=None, mono=True, dtype=np.float32)
             if len(samples_mono) == 0:
                 raise UnitMismatchError("audio file", "non-zero frames", "zero frames")
             # Get original info from soundfile if possible
@@ -159,15 +186,16 @@ def inspect_audio(path: Path) -> AudioInspection:
                 f"Unsupported audio format: {path.suffix} — soundfile and librosa both failed: {e}"
             ) from e
 
-    duration_s = len(samples_mono) / sr
+    sr_hz = _require_sample_rate_hz(sr)
+    duration_s = len(samples_mono) / sr_hz
 
     clipped = _detect_clipping(samples_mono)
-    silence_ranges = _detect_silence_ranges(samples_mono, sr)
+    silence_ranges = _detect_silence_ranges(samples_mono, sr_hz)
 
     return AudioInspection(
         path=path,
         duration_s=duration_s,
-        original_sample_rate_hz=sr,
+        original_sample_rate_hz=sr_hz,
         original_channels=original_channels,
         canonical_sample_rate_hz=CANONICAL_SAMPLE_RATE_HZ,
         clipped=clipped,
@@ -208,13 +236,15 @@ def load_audio(
     except (sf.SoundFileError, RuntimeError):
         # Fallback to librosa
         try:
-            samples, sr = librosa.load(str(path), sr=None, mono=False, dtype=np.float32)
+            samples, sr = _librosa_load(str(path), sr=None, mono=False, dtype=np.float32)
             if samples.ndim == 1:
                 samples = samples[:, np.newaxis]
         except Exception as e:
             raise MusicalRoadError(
                 f"Unsupported audio format: {path.suffix} — soundfile and librosa both failed: {e}"
             ) from e
+
+    sr_hz = _require_sample_rate_hz(sr)
 
     # Downmix to mono if requested
     if mono and samples.shape[1] > 1:
@@ -226,17 +256,20 @@ def load_audio(
         pass
 
     # Resample if needed
-    if sr != target_sample_rate_hz:
+    if sr_hz != target_sample_rate_hz:
         if mono:
             samples = librosa.resample(
-                samples, orig_sr=sr, target_sr=target_sample_rate_hz, res_type="soxr_vhq"
+                samples, orig_sr=sr_hz, target_sr=target_sample_rate_hz, res_type="soxr_vhq"
             )
         else:
             # Resample each channel
-            resampled_channels = []
+            resampled_channels: list[np.ndarray] = []
             for ch in range(samples.shape[1]):
-                resampled = librosa.resample(
-                    samples[:, ch], orig_sr=sr, target_sr=target_sample_rate_hz, res_type="soxr_vhq"
+                resampled: np.ndarray = librosa.resample(
+                    samples[:, ch],
+                    orig_sr=sr_hz,
+                    target_sr=target_sample_rate_hz,
+                    res_type="soxr_vhq",
                 )
                 resampled_channels.append(resampled)
             samples = np.column_stack(resampled_channels)

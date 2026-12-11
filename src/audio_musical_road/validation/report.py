@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
+
+from audio_musical_road.geometry.layout import Layout
+from audio_musical_road.validation.benchmark import BenchmarkComparison
+from audio_musical_road.validation.fem_adapter import FEMPacket
+from audio_musical_road.validation.sensitivity import SensitivityResult
+from audio_musical_road.validation.uncertainty import UncertaintyResult
 
 
 @dataclass(frozen=True)
@@ -17,10 +24,10 @@ class ValidationReport:
     total_length_m: float
     num_segments: int
     num_transitions: int
-    sensitivity_results: tuple
-    uncertainty_results: tuple
-    benchmark_results: tuple
-    fem_packets: tuple
+    sensitivity_results: tuple[SensitivityResult, ...]
+    uncertainty_results: tuple[UncertaintyResult, ...]
+    benchmark_results: tuple[BenchmarkComparison, ...]
+    fem_packets: tuple[FEMPacket, ...]
     generated_utc: str
     disclaimer: str
 
@@ -206,11 +213,11 @@ CONCLUSIONS_TEMPLATE: Final[str] = """### 6.1 Key Findings
 def generate_report(
     project_name: str,
     layout_id: str,
-    layout,
-    sensitivity_results: tuple,
-    uncertainty_results: tuple,
-    benchmark_results: tuple,
-    fem_packets: tuple,
+    layout: Layout,
+    sensitivity_results: Sequence[SensitivityResult],
+    uncertainty_results: Sequence[UncertaintyResult],
+    benchmark_results: Sequence[BenchmarkComparison],
+    fem_packets: Sequence[FEMPacket],
     generated_utc: str,
 ) -> str:
     """Generate a complete validation report as Markdown.
@@ -233,10 +240,10 @@ def generate_report(
 
     # Sensitivity section
     if sensitivity_results:
-        sens_speed_rows = []
-        sens_spacing_rows = []
-        sens_width_rows = []
-        sens_cal_rows = []
+        sens_speed_rows: list[str] = []
+        sens_spacing_rows: list[str] = []
+        sens_width_rows: list[str] = []
+        sens_cal_rows: list[str] = []
         for i, s in enumerate(sensitivity_results):
             seg_id = f"seg_{i + 1:04d}"
             # Get analytical sensitivity from the result
@@ -269,9 +276,9 @@ def generate_report(
 
     # Uncertainty section
     if uncertainty_results:
-        unc_rows = []
-        contrib_rows = []
-        assumptions_set = set()
+        unc_rows: list[str] = []
+        contrib_rows: list[str] = []
+        assumptions_set: set[str] = set()
         for i, u in enumerate(uncertainty_results):
             seg_id = f"seg_{i + 1:04d}"
             unc_rows.append(
@@ -297,7 +304,7 @@ def generate_report(
 
     # Benchmark section
     if benchmark_results:
-        bench_rows = []
+        bench_rows: list[str] = []
         within = 0
         for b in benchmark_results:
             within_flag = "✓" if b.within_tolerance else "✗"
@@ -320,7 +327,7 @@ def generate_report(
 
     # FEM section
     if fem_packets:
-        fem_rows = []
+        fem_rows: list[str] = []
         for p in fem_packets:
             fem_rows.append(
                 f"| {p.segment_id} | {p.chainage_start_m:.1f}-{p.chainage_end_m:.1f} | "
@@ -335,7 +342,7 @@ def generate_report(
         fem_section = "No FEM packets generated."
 
     # Conclusions
-    findings = []
+    findings: list[str] = []
     if sensitivity_results:
         findings.append("- Sensitivity analysis completed for all segments")
     if uncertainty_results:
