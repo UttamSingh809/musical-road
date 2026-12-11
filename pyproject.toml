@@ -27,6 +27,8 @@ dev = [
     "pip-audit>=2.10.1",
 ]
 
+research = ["pandas>=2.2"]
+
 [project.scripts]
 road = "audio_musical_road.cli:app"
 

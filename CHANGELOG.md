@@ -9,28 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- export/dxf.py — proposal-only DXF writer.
-- project/acknowledgment.py — reviewer acknowledgment record.
-- CLI: `road export --format dxf --acknowledgment <path>`.
-- docs/dxf-export.md — reviewer-facing guide.
-- SECURITY.md §2 amended: DXF permitted under four conditions; DWG and all other CAD formats remain forbidden.
-- SPEC.md gains F12.
-- Dependencies: ezdxf>=1.3 (write-only).
-- Known limitations: DXF contains LINE and TEXT entities only. No dimensions, blocks, annotations, materials, or quantities.
-- DXF export requires a signed reviewer acknowledgment; automation is intentionally not possible.
-
-### Changed
-- SECURITY.md §2 amended: DXF permitted under four conditions; DWG and all other CAD formats remain forbidden.
-- SPEC.md gains F12.
-- README.md: DXF export mention updated.
+### Research
+- research/ — instruments for a physical validation study, including measurement
+  protocol, sweep plan generator, analysis harness, calibration report template,
+  and validation verdict template.
+- The study has not been executed. No verdict has been issued. No calibration
+  revision has been applied.
 
 ### Dependencies
-- ezdxf>=1.3 (write-only).
+- pandas>=2.2 (analysis harness only; not a runtime dependency of the CLI).
 
 ### Known limitations
-- DXF contains LINE and TEXT entities only. No dimensions, blocks, annotations, materials, or quantities.
-- DXF export requires a signed reviewer acknowledgment; automation is intentionally not possible.
+- No physical validation has been performed. The research directory contains
+  instruments for future work, not results.
 
 ---
 

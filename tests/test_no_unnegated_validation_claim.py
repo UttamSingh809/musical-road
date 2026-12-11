@@ -9,6 +9,8 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
+
 FORBIDDEN_PATTERNS = [
     # "validated" without negation
     (re.compile(r"\bvalidated\b", re.IGNORECASE), "validated"),
@@ -165,3 +167,65 @@ def test_no_unnegated_validation_claims_in_cli_output() -> None:
     """Check CLI help text and error messages."""
     # This is covered by the src check since CLI strings are in src/
     pass
+
+
+def test_research_reports_do_not_claim_validation() -> None:
+    """Scans research/reports/*.md (if any) and research/*.md for unnegated
+    'validated'.
+
+    This test is placed in the root tests/ directory so it can scan the
+    research/ directory for unnegated validation claims.
+    """
+    research_root = pathlib.Path("research")
+    if not research_root.exists():
+        pytest.skip("research/ directory does not exist yet")
+
+    # Scan research/*.md files
+    md_files = list(research_root.rglob("*.md"))
+
+    all_violations: list[str] = []
+    for md_file in md_files:
+        violations = _check_file(md_file)
+        all_violations.extend(violations)
+
+    # Also scan research/reports/*.md if the directory exists
+    reports_dir = research_root / "reports"
+    if reports_dir.exists():
+        report_files = list(reports_dir.rglob("*.md"))
+        for f in report_files:
+            violations = _check_file(f)
+            all_violations.extend(violations)
+
+    assert not all_violations, "Found unnegated validation claims in research/:\n" + "\n".join(
+        all_violations
+    )
+
+
+def test_research_protocol_explicitly_states_not_validation() -> None:
+    """Read measurement_protocol.md, assert it contains a sentence stating
+    the protocol is not a validation procedure until executed."""
+    protocol_path = pathlib.Path("research/measurement_protocol.md")
+    assert protocol_path.exists(), "research/measurement_protocol.md not found"
+
+    with open(protocol_path, encoding="utf-8") as f:
+        content = f.read()
+
+    # The protocol must contain a sentence stating it is not a validation
+    # procedure until executed
+    # Look for a sentence like: "This protocol is not a validation procedure"
+    # or "not a validation" in context
+    lower = content.lower()
+
+    # Check for key phrases that indicate the protocol is not validation
+    has_not_validation = (
+        "not a validation" in lower
+        or "not constitute validation" in lower
+        or "not represent validation" in lower
+        or "not serve as validation" in lower
+    )
+
+    assert has_not_validation, (
+        f"research/measurement_protocol.md must contain a sentence stating "
+        f"the protocol is not a validation procedure until executed. "
+        f"Found content (excerpt): {content[:200]!r}"
+    )

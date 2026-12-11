@@ -69,6 +69,20 @@
 - **Report:** `road validation report` generates Markdown with all sections,
   safety banner on every page, and conclusions/next-steps checklist.
 
+## F13. Research instruments for physical validation
+- **Acceptance:** research/ contains a measurement protocol, a sweep plan
+  generator, an analysis harness that consumes measurement data and produces
+  a comparison table with uncertainty bands, and templates for the calibration
+  report and the validation verdict. The sweep plan generator runs against any
+  project.json and produces a CSV of test geometries with a stated rationale for
+  each parameter's value. The analysis harness accepts a measurement CSV and
+  produces a report whose closing line is one of "consistent", "inconsistent",
+  or "inconclusive" — never "validated".
+- **Non-acceptance:** no data is fabricated. No sweep plan claims to be a
+  validation plan. No verdict uses the word "validated". No analysis harness
+  asserts a verdict automatically; the verdict is a human decision recorded
+  in the template.
+
 ## F12. DXF export (proposal-only)
 - **Acceptance:** `road export <project.json> --format dxf
   --acknowledgment <path>` writes a DXF containing only LINE

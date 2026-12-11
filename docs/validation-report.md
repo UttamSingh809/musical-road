@@ -51,6 +51,27 @@ or certify any public-road installation. All outputs must be independently
 verified by qualified professionals before any construction activity.
 ```
 
+## Physical validation (research)
+
+The instruments for a physical validation study are in
+research/. The study itself has not been executed as of v1.1.0. No verdict
+has been issued. Any claim that the model has been validated against physical
+measurement is unsupported by this repository.
+
+- research/README.md — Entry point for the research directory
+- research/measurement_protocol.md — The measurement protocol a researcher runs from
+- research/sweep_plan.py — Sweep plan generator
+- research/analysis.py — Analysis harness
+- research/calibration_report_template.md — Calibration report template
+- research/validation_verdict_template.md — Validation verdict template
+
+**Safety banner:** Every artifact in research/ must carry the following safety banner:
+
+```
+Theoretical proposal — not a construction specification. Requires
+professional civil, traffic, acoustics, and safety engineering review.
+```
+
 ## Generation
 
 ```bash
