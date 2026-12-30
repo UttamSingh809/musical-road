@@ -1,0 +1,370 @@
+"""Backend API tests for the M11 local web layer.
+
+Audio is synthesized at test time with ``soundfile.write``; no WAV fixture
+is committed to the repository.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient
+
+from audio_musical_road.web.app import app
+
+RUN_ID_RE = re.compile(r"^[a-f0-9]{16}$")
+
+
+@pytest.fixture()
+def run_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "runs"
+    monkeypatch.setenv("ROAD_WEB_RUN_DIR", str(root))
+    return root
+
+
+@pytest.fixture()
+def client(run_root: Path):
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _write_tone(
+    path: Path,
+    *,
+    frequency_hz: float = 440.0,
+    duration_s: float = 2.0,
+    sample_rate_hz: int = 44100,
+    amplitude: float = 0.5,
+) -> Path:
+    samples = np.linspace(
+        0.0,
+        duration_s,
+        int(sample_rate_hz * duration_s),
+        endpoint=False,
+        dtype=np.float32,
+    )
+    waveform = (amplitude * np.sin(2.0 * np.pi * frequency_hz * samples)).astype(np.float32)
+    sf.write(path, waveform, sample_rate_hz, subtype="PCM_16")
+    return path
+
+
+def _transcribe(client: TestClient, audio_path: Path) -> dict[str, object]:
+    response = client.post(
+        "/api/transcribe",
+        files={"file": (audio_path.name, audio_path.read_bytes(), "audio/wav")},
+        data={
+            "estimator": "pyin",
+            "hop_length": "512",
+            "min_note_duration_s": "0.08",
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _compile(client: TestClient, run_id: str, **overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "run_id": run_id,
+        "speed_kmh": 60.0,
+        "width_mm": 24.0,
+        "depth_mm": 4.0,
+    }
+    payload.update(overrides)
+    response = client.post("/api/compile", json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _manual_melody() -> dict[str, object]:
+    return {
+        "schema_version": "1.0",
+        "melody_id": "manual_api_test",
+        "source": "manual",
+        "preprocessing_log": [],
+        "events": [
+            {
+                "id": "manual_1",
+                "source": "manual",
+                "pitch_hz": 261.6256,
+                "midi_note": 60,
+                "start_time_s": 0.0,
+                "duration_s": 0.6,
+                "confidence": 1.0,
+                "voicing_flag": True,
+                "edited_by_user": True,
+            },
+            {
+                "id": "manual_2",
+                "source": "manual",
+                "pitch_hz": 293.6648,
+                "midi_note": 62,
+                "start_time_s": 0.6,
+                "duration_s": 0.6,
+                "confidence": 1.0,
+                "voicing_flag": True,
+                "edited_by_user": True,
+            },
+            {
+                "id": "manual_3",
+                "source": "manual",
+                "pitch_hz": 329.6276,
+                "midi_note": 64,
+                "start_time_s": 1.2,
+                "duration_s": 0.6,
+                "confidence": 1.0,
+                "voicing_flag": True,
+                "edited_by_user": True,
+            },
+        ],
+    }
+
+
+def test_health_includes_safety_notice_and_60kmh_default(client: TestClient) -> None:
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert payload["default_speed_kmh"] == 60.0
+    assert "not a construction specification" in payload["safety_notice"]
+    assert payload["safety_notice_short"] == (
+        "Theoretical proposals only — not construction specifications."
+    )
+
+
+def test_transcribe_writes_candidate_only_never_confirmed(
+    client: TestClient, run_root: Path, tmp_path: Path
+) -> None:
+    audio = _write_tone(tmp_path / "tone.wav")
+    payload = _transcribe(client, audio)
+
+    assert payload["status"] == "unconfirmed"
+    assert RUN_ID_RE.fullmatch(str(payload["run_id"]))
+    candidate = payload["candidate_melody"]
+    assert candidate["source"] == "transcribed"
+    assert candidate["events"]
+    assert payload["inspection"]["duration_s"] > 0.0
+    assert payload["inspection"]["estimator_name"] == "pyin"
+
+    run_dir = run_root / str(payload["run_id"])
+    assert (run_dir / "candidate_melody.json").is_file()
+    assert (run_dir / "inspection.json").is_file()
+    assert not (run_dir / "confirmed_melody.json").exists()
+    assert not (run_dir / "confirmation.json").exists()
+    assert not (run_dir / "pitch_track.json").exists()
+    assert {path.name for path in run_dir.iterdir()} <= {
+        "source_audio.wav",
+        "candidate_melody.json",
+        "inspection.json",
+    }
+
+
+def test_compile_blocks_unconfirmed_transcribed_melody(client: TestClient, tmp_path: Path) -> None:
+    audio = _write_tone(tmp_path / "tone.wav")
+    payload = _transcribe(client, audio)
+
+    response = client.post(
+        "/api/compile",
+        json={
+            "run_id": payload["run_id"],
+            "speed_kmh": 60.0,
+            "width_mm": 24.0,
+            "depth_mm": 4.0,
+        },
+    )
+    assert response.status_code == 409
+    assert "confirmation file not found" in response.json()["detail"]
+
+
+def test_confirm_then_compile_succeeds_and_returns_hashes(
+    client: TestClient, run_root: Path, tmp_path: Path
+) -> None:
+    audio = _write_tone(tmp_path / "tone.wav")
+    transcribed = _transcribe(client, audio)
+    run_id = str(transcribed["run_id"])
+
+    confirm = client.post(
+        "/api/melody/confirm",
+        json={
+            "run_id": run_id,
+            "confirmer": "Reviewer A",
+            "review_summary": "Reviewed synthetic candidate",
+        },
+    )
+    assert confirm.status_code == 200, confirm.text
+    confirmed = confirm.json()
+    assert confirmed["status"] == "confirmed"
+    assert len(confirmed["candidate_hash"]) == 64
+    assert len(confirmed["melody_hash"]) == 64
+    assert confirmed["candidate_hash"] == confirmed["melody_hash"]
+
+    compiled = _compile(client, run_id)
+    assert compiled["source_kind"] == "transcribed"
+    assert compiled["confirmed"] is True
+    assert compiled["hard_failures"] == 0
+    assert len(compiled["project_hash"]) == 64
+    assert {"project.json", "preview.svg", "grooves.csv"} <= set(compiled["artifacts"])
+    assert "not a construction specification" in compiled["safety_notice"]
+
+    run_dir = run_root / run_id
+    compiled_dir = run_dir / "compiled"
+    assert (compiled_dir / "project.json").is_file()
+    assert (compiled_dir / "preview.svg").is_file()
+    assert (compiled_dir / "grooves.csv").is_file()
+    assert (compiled_dir / "candidate_melody.json").is_file()
+    assert (compiled_dir / "confirmed_melody.json").is_file()
+    assert (compiled_dir / "confirmation.json").is_file()
+
+
+def test_reproduce_matches_compiled_project(client: TestClient, tmp_path: Path) -> None:
+    audio = _write_tone(tmp_path / "tone.wav")
+    run_id = str(_transcribe(client, audio)["run_id"])
+    confirm = client.post(
+        "/api/melody/confirm",
+        json={
+            "run_id": run_id,
+            "confirmer": "Reviewer A",
+            "review_summary": "Reviewed synthetic candidate",
+        },
+    )
+    assert confirm.status_code == 200, confirm.text
+    _compile(client, run_id)
+
+    response = client.post("/api/reproduce", json={"run_id": run_id})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["matched"] is True
+    assert payload["expected_hash"] == payload["actual_hash"]
+    assert payload["mismatched_links"] == []
+
+
+def test_dxf_export_requires_acknowledgment(
+    client: TestClient, run_root: Path, tmp_path: Path
+) -> None:
+    import ezdxf
+
+    audio = _write_tone(tmp_path / "tone.wav")
+    run_id = str(_transcribe(client, audio)["run_id"])
+    confirm = client.post(
+        "/api/melody/confirm",
+        json={
+            "run_id": run_id,
+            "confirmer": "Reviewer A",
+            "review_summary": "Reviewed synthetic candidate",
+        },
+    )
+    assert confirm.status_code == 200, confirm.text
+    _compile(client, run_id)
+
+    empty = client.post(
+        "/api/export/dxf",
+        json={"run_id": run_id, "reviewer": "", "acknowledgment_text": ""},
+    )
+    assert empty.status_code == 400
+
+    valid = client.post(
+        "/api/export/dxf",
+        json={
+            "run_id": run_id,
+            "reviewer": "Reviewer A",
+            "acknowledgment_text": (
+                "I acknowledge that this is a theoretical proposal, not a "
+                "construction specification."
+            ),
+        },
+    )
+    assert valid.status_code == 200, valid.text
+    exported = valid.json()
+    assert exported["artifact_name"] == "proposal.dxf"
+    assert "PROPOSAL" in exported["layer_prefix_note"]
+    assert "not a construction specification" in exported["safety_notice"]
+
+    dxf_path = run_root / run_id / "compiled" / "proposal.dxf"
+    assert dxf_path.is_file()
+    document = ezdxf.readfile(dxf_path)
+    layers = {entity.dxf.layer for entity in document.modelspace()}
+    assert layers
+    assert all(layer.startswith("PROPOSAL") for layer in layers)
+    assert "PROPOSAL" in layers
+    texts = [entity.dxf.text for entity in document.modelspace() if entity.dxftype() == "TEXT"]
+    assert any("not a construction specification" in text for text in texts)
+
+
+def test_artifact_endpoint_blocks_path_traversal(
+    client: TestClient, run_root: Path, tmp_path: Path
+) -> None:
+    audio = _write_tone(tmp_path / "tone.wav")
+    run_id = str(_transcribe(client, audio)["run_id"])
+    confirm = client.post(
+        "/api/melody/confirm",
+        json={
+            "run_id": run_id,
+            "confirmer": "Reviewer A",
+            "review_summary": "Reviewed synthetic candidate",
+        },
+    )
+    assert confirm.status_code == 200, confirm.text
+    _compile(client, run_id)
+
+    for url in (
+        f"/api/runs/{run_id}/artifacts/../../pyproject.toml",
+        f"/api/runs/{run_id}/artifacts/..%2F..%2Fpyproject.toml",
+        f"/api/runs/{run_id}/artifacts/%2e%2e%2f%2e%2e%2fpyproject.toml",
+    ):
+        response = client.get(url)
+        assert response.status_code in (400, 404), (url, response.text)
+
+    assert client.get(f"/api/runs/{run_id}/artifacts/secrets.json").status_code == 404
+    assert client.get("/api/runs/not-a-run/artifacts/project.json").status_code == 400
+
+    valid = client.get(f"/api/runs/{run_id}/artifacts/project.json")
+    assert valid.status_code == 200
+    assert "project_hash" in valid.json()
+
+
+def test_manual_compile_succeeds_and_reproduces(client: TestClient, run_root: Path) -> None:
+    response = client.post(
+        "/api/compile",
+        json={
+            "melody": _manual_melody(),
+            "speed_kmh": 60.0,
+            "width_mm": 24.0,
+            "depth_mm": 4.0,
+        },
+    )
+    assert response.status_code == 200, response.text
+    compiled = response.json()
+    assert compiled["source_kind"] == "manual"
+    assert compiled["confirmed"] is False
+    assert compiled["hard_failures"] == 0
+
+    reproduce = client.post("/api/reproduce", json={"run_id": compiled["run_id"]})
+    assert reproduce.status_code == 200, reproduce.text
+    assert reproduce.json()["matched"] is True
+
+
+def test_manual_compile_rejects_transcribed_payload(
+    client: TestClient,
+) -> None:
+    melody = _manual_melody()
+    melody["source"] = "transcribed"
+    melody["events"][0]["source"] = "transcribed"
+    response = client.post("/api/compile", json={"melody": melody})
+    assert response.status_code == 409
+    assert "confirmation pair" in response.json()["detail"]
+
+
+def test_confirm_rejects_empty_confirmer(client: TestClient, tmp_path: Path) -> None:
+    audio = _write_tone(tmp_path / "tone.wav")
+    run_id = str(_transcribe(client, audio)["run_id"])
+    response = client.post(
+        "/api/melody/confirm",
+        json={"run_id": run_id, "confirmer": "   ", "review_summary": "Reviewed"},
+    )
+    assert response.status_code == 400

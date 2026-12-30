@@ -1,0 +1,329 @@
+import { AudioLines, RotateCcw, ShieldAlert } from "lucide-react";
+import { useState } from "react";
+
+import { ApiError, api, fetchSvg } from "./api";
+import { Stage1 } from "./components/Stage1";
+import { Stage2 } from "./components/Stage2";
+import { Stage3 } from "./components/Stage3";
+import { Stage4 } from "./components/Stage4";
+import type { ApiFailure, Stage, WorkbenchState } from "./types";
+import { ThemeToggle } from "./ui";
+
+type TranscribeInput = {
+  file: File;
+  estimator: string;
+  hop_length: number;
+  min_note_duration_s: number;
+};
+
+type ConfirmInput = {
+  runId: string;
+  confirmer: string;
+  reviewSummary: string;
+};
+
+type CompileInput = {
+  runId: string;
+  speedKmh: number;
+  widthMm: number;
+  depthMm: number;
+};
+
+type ExportInput = {
+  runId: string;
+  reviewer: string;
+  acknowledgmentText: string;
+};
+
+const EMPTY_STATE: WorkbenchState = {
+  runId: null,
+  candidate: null,
+  inspection: null,
+  confirmed: null,
+  compile: null,
+  svg: null,
+  reproduce: null,
+  dxf: null,
+};
+
+function failureFrom(error: unknown): ApiFailure {
+  if (error instanceof ApiError) {
+    return { status: error.status, message: error.message };
+  }
+  if (error instanceof Error) {
+    return { status: 0, message: error.message };
+  }
+  return { status: 0, message: "Unknown error" };
+}
+
+export default function App() {
+  const [state, setState] = useState<WorkbenchState>(EMPTY_STATE);
+  const [failure, setFailure] = useState<{ stage: Stage; failure: ApiFailure } | null>(null);
+  const [busy, setBusy] = useState<Stage | null>(null);
+
+  const clearAfter = (stage: Stage) => {
+    setState((current) => {
+      const next: WorkbenchState = { ...current };
+      if (stage <= 1) {
+        next.confirmed = null;
+        next.compile = null;
+        next.svg = null;
+        next.reproduce = null;
+        next.dxf = null;
+      }
+      if (stage <= 2) {
+        next.compile = null;
+        next.svg = null;
+        next.reproduce = null;
+        next.dxf = null;
+      }
+      if (stage <= 3) {
+        next.reproduce = null;
+        next.dxf = null;
+      }
+      return next;
+    });
+  };
+
+  const handleTranscribe: (input: TranscribeInput) => Promise<void> = async (input) => {
+    setBusy(1);
+    setFailure(null);
+    try {
+      const result = await api.transcribe(input);
+      clearAfter(1);
+      setState({
+        runId: result.run_id,
+        candidate: result.candidate_melody,
+        inspection: result.inspection,
+        confirmed: null,
+        compile: null,
+        svg: null,
+        reproduce: null,
+        dxf: null,
+      });
+    } catch (error) {
+      setFailure({ stage: 1, failure: failureFrom(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleConfirm: (input: ConfirmInput) => Promise<void> = async (input) => {
+    setBusy(2);
+    setFailure(null);
+    try {
+      const result = await api.confirm({
+        run_id: input.runId,
+        confirmer: input.confirmer,
+        review_summary: input.reviewSummary,
+      });
+      clearAfter(2);
+      setState((current) => ({ ...current, confirmed: result }));
+    } catch (error) {
+      setFailure({ stage: 2, failure: failureFrom(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleCompile: (input: CompileInput) => Promise<void> = async (input) => {
+    setBusy(3);
+    setFailure(null);
+    try {
+      const result = await api.compile({
+        run_id: input.runId,
+        speed_kmh: input.speedKmh,
+        width_mm: input.widthMm,
+        depth_mm: input.depthMm,
+      });
+      let svg: string | null = null;
+      try {
+        svg = await fetchSvg(result.run_id);
+      } catch {
+        svg = null;
+      }
+      clearAfter(3);
+      setState((current) => ({ ...current, compile: result, svg }));
+    } catch (error) {
+      setFailure({ stage: 3, failure: failureFrom(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleReproduce = async () => {
+    const runId = state.runId ?? state.compile?.run_id ?? null;
+    if (runId === null) {
+      return;
+    }
+    setBusy(4);
+    setFailure(null);
+    try {
+      const result = await api.reproduce(runId);
+      setState((current) => ({
+        ...current,
+        reproduce: result,
+        dxf: result.matched ? current.dxf : null,
+      }));
+    } catch (error) {
+      setFailure({ stage: 4, failure: failureFrom(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleExport: (input: ExportInput) => Promise<void> = async (input) => {
+    setBusy(4);
+    setFailure(null);
+    try {
+      const result = await api.exportDxf({
+        run_id: input.runId,
+        reviewer: input.reviewer,
+        acknowledgment_text: input.acknowledgmentText,
+      });
+      setState((current) => ({ ...current, dxf: result }));
+    } catch (error) {
+      setFailure({ stage: 4, failure: failureFrom(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleReset = () => {
+    setFailure(null);
+    setBusy(null);
+    setState(EMPTY_STATE);
+  };
+
+  const stageFailure = (stage: Stage): ApiFailure | null =>
+    failure !== null && failure.stage === stage ? failure.failure : null;
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="statusbar">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <AudioLines size={19} />
+            </span>
+            <div className="brand-text">
+              <h1>Audio-to-Musical-Road</h1>
+              <p>M11 local workbench · deterministic pipeline</p>
+            </div>
+          </div>
+          <div className="status-meta">
+            <div className="run-id">
+              <span className="label">Run</span>
+              <code title={state.runId ?? "no active run"}>
+                {state.runId ?? "—"}
+              </code>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={handleReset}
+              aria-label="Reset workbench"
+              title="Reset workbench"
+            >
+              <RotateCcw size={16} aria-hidden="true" />
+            </button>
+            <ThemeToggle />
+          </div>
+        </div>
+
+        <div className="safety-banner" role="note">
+          <ShieldAlert size={17} aria-hidden="true" />
+          <p>
+            <strong>Theoretical proposal only — not a construction specification.</strong>
+          </p>
+          <p className="safety-detail">
+            Requires professional civil, traffic, acoustics, and safety engineering review.
+          </p>
+        </div>
+      </header>
+
+      <main className="workbench">
+        <Stage1
+          candidate={state.candidate}
+          inspection={state.inspection}
+          busy={busy === 1}
+          failure={stageFailure(1)}
+          onTranscribe={handleTranscribe}
+        />
+        <Stage2
+          runId={state.runId}
+          candidate={state.candidate}
+          confirmed={state.confirmed}
+          busy={busy === 2}
+          failure={stageFailure(2)}
+          onConfirm={handleConfirm}
+        />
+        <Stage3
+          runId={state.runId}
+          confirmed={state.confirmed}
+          compile={state.compile}
+          svg={state.svg}
+          busy={busy === 3}
+          failure={stageFailure(3)}
+          onCompile={handleCompile}
+        />
+        <Stage4
+          runId={state.runId}
+          compile={state.compile}
+          reproduce={state.reproduce}
+          dxf={state.dxf}
+          busy={busy === 4}
+          failure={stageFailure(4)}
+          onReproduce={handleReproduce}
+          onExport={handleExport}
+        />
+
+        <section className="workbench-notes" aria-label="Implementation notes">
+          <div className="note-item">
+            <span className="note-index">01</span>
+            <div>
+              <h3>Thin transport boundary</h3>
+              <p>
+                The web layer calls existing core functions and returns their outputs or typed
+                errors. It does not implement physics, geometry, segmentation, hashing,
+                constraints, or DXF logic.
+              </p>
+            </div>
+          </div>
+          <div className="note-item">
+            <span className="note-index">02</span>
+            <div>
+              <h3>Ephemeral runs</h3>
+              <p>
+                Uploads and intermediates live under <code>ROAD_WEB_RUN_DIR</code> (default: system
+                temporary storage). No audio is committed and no run directory is written into
+                <code>data/</code> or the repository working tree.
+              </p>
+            </div>
+          </div>
+          <div className="note-item">
+            <span className="note-index">03</span>
+            <div>
+              <h3>Gate integrity</h3>
+              <p>
+                Compilation requires a confirmed pair; DXF export requires a matched reproduction
+                plus a reviewer acknowledgment. No bypass flag or endpoint exists.
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="app-footer">
+        <p>
+          Theoretical proposal — not a construction specification. Requires professional civil,
+          traffic, acoustics, and safety engineering review.
+        </p>
+        <p className="footer-meta">
+          <ShieldAlert size={14} aria-hidden="true" /> Local-only deterministic pipeline · no audio
+          committed · no bypass endpoints
+        </p>
+      </footer>
+    </div>
+  );
+}
