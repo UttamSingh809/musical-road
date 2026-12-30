@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import math
+import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ParamSpec, TypeVar
+from typing import NoReturn, ParamSpec, TypeVar, cast
 
 import typer
 
@@ -21,17 +23,27 @@ from audio_musical_road.errors import (
     ConfirmationRequiredError,
     DoctorError,
     MusicalRoadError,
+    ReproducibilityError,
 )
 from audio_musical_road.export import write_chainage_csv
 from audio_musical_road.export.dxf import write_dxf
 from audio_musical_road.export.svg import render_svg
 from audio_musical_road.geometry.layout import compile_layout
-from audio_musical_road.melody.ingest import read_melody
+from audio_musical_road.melody.ingest import read_melody, write_melody_json
+from audio_musical_road.melody.schemas import Melody
 from audio_musical_road.physics.calibration import DEFAULT_CALIBRATION_FACTOR
 from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
-from audio_musical_road.project import build_project, load_project, save_project
+from audio_musical_road.project import (
+    build_project,
+    load_project,
+    read_confirmation_pair,
+    require_confirmation,
+    save_project,
+    write_confirmation_pair,
+)
 from audio_musical_road.project.reproduce import reproduce
 from audio_musical_road.safety import get_safety_banner
+from audio_musical_road.transcribe.estimators.base import PitchTrack
 from audio_musical_road.validation import (
     SensitivityResult,
     compare_layout_to_benchmarks,
@@ -65,6 +77,142 @@ def _run_command(func: Callable[P, R]) -> Callable[P, R]:
             raise typer.Exit(code=exit_code) from None
 
     return wrapper
+
+
+def _exit_transcription_error(error: MusicalRoadError, remedy: str) -> NoReturn:
+    typer.echo(f"ERROR  {type(error).__name__}", err=True)
+    typer.echo(str(error), err=True)
+    typer.echo(f"Remedy: {remedy}", err=True)
+    typer.echo(get_safety_banner(), err=True)
+    raise typer.Exit(code=1)
+
+
+def _write_pitch_track(track: PitchTrack, path: Path) -> None:
+    f0_hz: list[float | None] = []
+    for value in track.f0_hz:
+        frequency_hz = float(value)
+        f0_hz.append(frequency_hz if math.isfinite(frequency_hz) else None)
+
+    data: dict[str, object] = {
+        "f0_hz": f0_hz,
+        "voiced_flag": [bool(value) for value in track.voiced_flag],
+        "voiced_prob": [float(value) for value in track.voiced_prob],
+        "frame_times_s": [float(value) for value in track.frame_times_s],
+        "hop_length": track.hop_length,
+        "sr_hz": track.sr_hz,
+        "estimator_name": track.estimator_name,
+        "estimator_version": track.estimator_version,
+        "parameters": track.parameters,
+    }
+    path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _read_pitch_track(path: Path) -> PitchTrack:
+    import numpy as np
+
+    def as_float(value: object, key: str) -> float:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise ValueError(f"{key} must be numeric")
+        return float(value)
+
+    if not path.is_file():
+        raise ConfirmationRequiredError(
+            f"pitch track file not found: {path} — rerun `road transcribe` "
+            "and keep its output directory together"
+        )
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfirmationRequiredError(
+            f"pitch track file {path} is invalid: {exc} — rerun `road transcribe`"
+        ) from exc
+    if not isinstance(raw, dict):
+        raise ConfirmationRequiredError(
+            f"pitch track file {path} must contain a JSON object — rerun `road transcribe`"
+        )
+
+    data = cast(dict[str, object], raw)
+    f0_values = data.get("f0_hz")
+    voiced_values = data.get("voiced_flag")
+    probability_values = data.get("voiced_prob")
+    time_values = data.get("frame_times_s")
+    parameters_value = data.get("parameters")
+    if not all(
+        isinstance(values, list)
+        for values in (f0_values, voiced_values, probability_values, time_values)
+    ):
+        raise ConfirmationRequiredError(
+            f"pitch track arrays in {path} are invalid — rerun `road transcribe`"
+        )
+    f0_list = cast(list[object], f0_values)
+    voiced_list = cast(list[object], voiced_values)
+    probability_list = cast(list[object], probability_values)
+    time_list = cast(list[object], time_values)
+    if not isinstance(parameters_value, dict):
+        raise ConfirmationRequiredError(
+            f"pitch track parameters in {path} are invalid — rerun `road transcribe`"
+        )
+
+    parameters = cast(dict[str, object], parameters_value)
+    if any(
+        not isinstance(value, (str, int, float)) or isinstance(value, bool)
+        for value in parameters.values()
+    ):
+        raise ConfirmationRequiredError(
+            f"pitch track parameters in {path} are invalid — rerun `road transcribe`"
+        )
+
+    hop_length = data.get("hop_length")
+    sr_hz = data.get("sr_hz")
+    estimator_name = data.get("estimator_name")
+    estimator_version = data.get("estimator_version")
+    if (
+        not isinstance(hop_length, int)
+        or not isinstance(sr_hz, int)
+        or not isinstance(estimator_name, str)
+        or not isinstance(estimator_version, str)
+    ):
+        raise ConfirmationRequiredError(
+            f"pitch track metadata in {path} is invalid — rerun `road transcribe`"
+        )
+
+    try:
+        f0_hz = np.asarray(
+            [np.nan if value is None else as_float(value, "f0_hz") for value in f0_list],
+            dtype=np.float32,
+        )
+        if any(not isinstance(value, bool) for value in voiced_list):
+            raise ValueError("voiced_flag values must be booleans")
+        voiced_flag = np.asarray(voiced_list, dtype=np.bool_)
+        voiced_prob = np.asarray(
+            [as_float(value, "voiced_prob") for value in probability_list],
+            dtype=np.float32,
+        )
+        frame_times_s = np.asarray(
+            [as_float(value, "frame_times_s") for value in time_list],
+            dtype=np.float32,
+        )
+        track_parameters = cast(dict[str, float | int | str], parameters)
+        return PitchTrack(
+            f0_hz=f0_hz,
+            voiced_flag=voiced_flag,
+            voiced_prob=voiced_prob,
+            frame_times_s=frame_times_s,
+            hop_length=hop_length,
+            sr_hz=sr_hz,
+            estimator_name=estimator_name,
+            estimator_version=estimator_version,
+            parameters=track_parameters,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ConfirmationRequiredError(
+            f"pitch track data in {path} is invalid: {exc} — rerun `road transcribe`"
+        ) from exc
+
+
+def _copy_file_if_different(source: Path, destination: Path) -> None:
+    if source.resolve() != destination.resolve():
+        shutil.copy2(source, destination)
 
 
 @app.callback()
@@ -289,6 +437,131 @@ def melody_validate(path: str) -> None:
 
 
 @_run_command
+@melody_app.command(name="confirm")
+def melody_confirm(
+    candidate_path: Path = typer.Argument(..., exists=True, dir_okay=False),  # noqa: B008
+    as_name: str = typer.Option(..., "--as", help="Name of the human confirming the melody"),
+    note: str = typer.Option(..., "--note", help="One-line review summary"),
+    out: Path = typer.Option(  # noqa: B008
+        ...,
+        "--out",
+        help="Output directory for confirmed_melody.json and confirmation.json",
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing confirmation pair"),
+) -> None:
+    """Confirm a transcribed candidate and write the confirmation pair."""
+    candidate = read_melody(candidate_path)
+    typer.echo("id\tmidi\thz\tstart_s\tduration_s\tconfidence")
+    for event in candidate.events:
+        midi_note = "-" if event.midi_note is None else str(event.midi_note)
+        typer.echo(
+            f"{event.id}\t{midi_note}\t{event.pitch_hz:.3f}\t"
+            f"{event.start_time_s:.3f}\t{event.duration_s:.3f}\t{event.confidence:.3f}"
+        )
+
+    try:
+        record = require_confirmation(candidate, candidate, as_name, note)
+        candidate_output, confirmed_output, record_output = write_confirmation_pair(
+            candidate,
+            candidate,
+            record,
+            out,
+            overwrite=force,
+        )
+    except ConfirmationRequiredError as exc:
+        remedy = (
+            "pass --force to replace existing confirmation files"
+            if "refusing to overwrite" in str(exc)
+            else "confirm a transcribed candidate with a non-empty --as and --note"
+        )
+        _exit_transcription_error(exc, remedy)
+
+    track_source = candidate_path.parent / "pitch_track.json"
+    track_destination = out / "pitch_track.json"
+    if track_source.is_file() and track_source.resolve() != track_destination.resolve():
+        if track_destination.exists() and not force:
+            _exit_transcription_error(
+                ConfirmationRequiredError(f"refusing to overwrite {track_destination}"),
+                "pass --force to replace the existing pitch track",
+            )
+        _copy_file_if_different(track_source, track_destination)
+
+    typer.echo(f"candidate: {candidate_output}")
+    typer.echo(f"confirmed: {confirmed_output}")
+    typer.echo(f"confirmation: {record_output}")
+    typer.echo(get_safety_banner())
+
+
+@_run_command
+@app.command(name="transcribe")
+def transcribe_cmd(
+    audio_path: Path = typer.Argument(..., exists=True, dir_okay=False),  # noqa: B008
+    estimator: str = typer.Option("pyin", "--estimator"),
+    hop_length: int = typer.Option(512, "--hop-length"),
+    min_note_duration_s: float = typer.Option(0.08, "--min-note-duration-s"),
+    out: Path = typer.Option(  # noqa: B008
+        ..., "--out", help="Output directory for the candidate"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing transcription outputs"),
+) -> None:
+    """Transcribe audio to an unconfirmed candidate melody."""
+    from audio_musical_road.transcribe.pipeline import transcribe_audio
+
+    candidate_path = out / "candidate_melody.json"
+    inspection_path = out / "inspection.json"
+    track_path = out / "pitch_track.json"
+    output_paths = (candidate_path, inspection_path, track_path)
+    if not force:
+        existing = next((path for path in output_paths if path.exists()), None)
+        if existing is not None:
+            _exit_transcription_error(
+                ConfirmationRequiredError(f"output file already exists: {existing}"),
+                "choose a new --out directory or pass --force",
+            )
+
+    result = transcribe_audio(
+        audio_path,
+        estimator_name=estimator,
+        hop_length=hop_length,
+        min_note_duration_s=min_note_duration_s,
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    write_melody_json(result.melody, candidate_path)
+    inspection_data: dict[str, object] = {
+        "path": str(result.inspection.path),
+        "duration_s": result.inspection.duration_s,
+        "original_sample_rate_hz": result.inspection.original_sample_rate_hz,
+        "original_channels": result.inspection.original_channels,
+        "canonical_sample_rate_hz": result.inspection.canonical_sample_rate_hz,
+        "clipped": result.inspection.clipped,
+        "silence_ranges_s": [
+            list(silence_range) for silence_range in result.inspection.silence_ranges_s
+        ],
+        "sha256": result.inspection.sha256,
+        "unvoiced_frame_count": result.unvoiced_frame_count,
+        "short_note_rejection_count": result.short_note_rejection_count,
+        "warnings": list(result.warnings),
+    }
+    inspection_path.write_text(
+        json.dumps(inspection_data, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    _write_pitch_track(result.track, track_path)
+
+    typer.echo(f"candidate melody: {candidate_path}")
+    typer.echo(f"events: {len(result.melody.events)}")
+    typer.echo(f"unvoiced frames: {result.unvoiced_frame_count}")
+    typer.echo(f"short-note rejections: {result.short_note_rejection_count}")
+    for warning in result.warnings:
+        typer.echo(f"WARN  {warning}", err=True)
+    typer.echo(
+        f"Next: road melody confirm {candidate_path} --as <name> --note <summary> --out {out}",
+        err=True,
+    )
+    typer.echo(get_safety_banner())
+
+
+@_run_command
 @app.command(name="compile")
 def compile_cmd(
     melody_path: str,
@@ -300,6 +573,11 @@ def compile_cmd(
     ),
     out: str = typer.Option(..., "--out", help="Output directory"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing chainage.csv"),
+    require_confirmation: bool = typer.Option(
+        False,
+        "--require-confirmation",
+        help="Require a confirmation record for transcribed melodies",
+    ),
     project_out: str | None = typer.Option(
         None, "--project-out", help="Output directory for project.json and associated files"
     ),
@@ -317,6 +595,7 @@ def compile_cmd(
         calibration_factor: Dimensionless calibration factor k (default 1.0).
         out: Output directory for chainage.csv.
         force: Overwrite existing chainage.csv if present.
+        require_confirmation: Require a confirmation record for transcribed melodies.
         project_out: If set, write project.json and associated files to this directory.
         svg: If set, render layout SVG to this path (requires --project-out).
     """
@@ -327,8 +606,58 @@ def compile_cmd(
         typer.echo("--svg requires --project-out", err=True)
         raise typer.Exit(code=1)
 
-    # Read melody
+    # Read melody and enforce the transcription confirmation gate.
     melody = read_melody(Path(melody_path))
+    candidate: Melody | None = None
+    estimator_track: PitchTrack | None = None
+    sidecar_dir: Path | None = None
+    is_transcribed = melody.source == "transcribed" or any(
+        event.source == "transcribed" for event in melody.events
+    )
+    if is_transcribed:
+        if not require_confirmation:
+            typer.echo("ERROR  ConfirmationRequiredError", err=True)
+            typer.echo(
+                f"transcribed melody requires a confirmation record; run "
+                f"`road melody confirm {melody_path} --as <name> --note <summary> "
+                f"--out <dir>` first, then pass the confirmed_melody.json and "
+                f"--require-confirmation",
+                err=True,
+            )
+            typer.echo(get_safety_banner(), err=True)
+            raise typer.Exit(code=1)
+
+        sidecar_dir = Path(melody_path).parent
+        try:
+            candidate, melody, _record = read_confirmation_pair(
+                sidecar_dir / "candidate_melody.json",
+                Path(melody_path),
+                sidecar_dir / "confirmation.json",
+            )
+        except (ConfirmationRequiredError, ReproducibilityError) as exc:
+            _exit_transcription_error(
+                exc,
+                "run `road melody confirm` on the candidate and compile the "
+                "resulting confirmed_melody.json",
+            )
+
+        candidate_path = sidecar_dir / "candidate_melody.json"
+        if Path(melody_path).resolve() == candidate_path.resolve():
+            _exit_transcription_error(
+                ConfirmationRequiredError(
+                    f"{melody_path} is the unconfirmed candidate, not the confirmed melody"
+                ),
+                "compile the confirmed_melody.json produced by `road melody confirm`",
+            )
+
+        if project_out is not None:
+            try:
+                estimator_track = _read_pitch_track(sidecar_dir / "pitch_track.json")
+            except ConfirmationRequiredError as exc:
+                _exit_transcription_error(
+                    exc,
+                    "rerun `road transcribe` and keep pitch_track.json with the confirmation files",
+                )
 
     # Convert to SI
     speed_m_s = kmh_to_m_s(speed_kmh)
@@ -376,12 +705,21 @@ def compile_cmd(
         project_out_dir = Path(project_out)
         project_out_dir.mkdir(parents=True, exist_ok=True)
 
-        # Copy source melody file to project directory for reproducibility
+        # Copy source melody and confirmation evidence for reproducibility.
         source_path = Path(melody_path)
-        project_source_path = project_out_dir / source_path.name
-        import shutil
-
-        shutil.copy2(source_path, project_source_path)
+        project_source_path = project_out_dir / (
+            "confirmed_melody.json" if candidate is not None else source_path.name
+        )
+        _copy_file_if_different(source_path, project_source_path)
+        if candidate is not None and sidecar_dir is not None:
+            _copy_file_if_different(
+                sidecar_dir / "candidate_melody.json",
+                project_out_dir / "candidate_melody.json",
+            )
+            _copy_file_if_different(
+                sidecar_dir / "confirmation.json",
+                project_out_dir / "confirmation.json",
+            )
 
         # For now, we build a minimal project without full transcription data
         # since this is a manual melody compile
@@ -402,13 +740,10 @@ def compile_cmd(
             rejections=(),
         )
 
-        # Estimator track is None for manual
-        estimator_track = None
-
         project = build_project(
             source_path=project_source_path,
             melody=melody,
-            confirmation=None,  # manual source
+            confirmation=candidate,
             design_parameters=params,
             calibration=calibration,
             layout=layout,

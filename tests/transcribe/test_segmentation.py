@@ -69,7 +69,7 @@ class TestSegmentation:
 
         assert len(events) == 1
         assert events[0].pitch_hz == pytest.approx(440.0, rel=0.01)
-        assert events[0].midi_note == 69  # A4
+        assert events[0].midi_note is None
         assert events[0].source == "transcribed"
         assert events[0].voicing_flag is True
         assert events[0].edited_by_user is False
@@ -187,6 +187,7 @@ class TestSegmentation:
         assert len(events) == 1
         # Median should be ~450 Hz (middle of sweep)
         assert events[0].pitch_hz == pytest.approx(450.0, abs=2.0)
+        assert events[0].midi_note is None
 
     def test_transcribed_events_have_transcribed_pitch_true(self, pure_tone_path: Path) -> None:
         """Test that transcribed events have transcribed_pitch=True."""

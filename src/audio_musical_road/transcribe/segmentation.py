@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from audio_musical_road.melody.pitch import midi_to_hz
 from audio_musical_road.melody.schemas import MusicalEvent
 from audio_musical_road.transcribe.estimators.base import PitchTrack
 
@@ -40,7 +41,8 @@ def frames_to_events(
            - source = "transcribed"
            - voicing_flag = True
            - edited_by_user = False
-           - transcribed_pitch = True (relaxes MIDI/pitch consistency check)
+           - midi_note = None when the measured pitch is not within the
+             schema's MIDI/pitch consistency tolerance
         5. Drop runs shorter than min_note_duration_s; count them.
         6. Return events in time order.
 
@@ -92,8 +94,11 @@ def frames_to_events(
         median_f0 = float(np.median(valid_f0))
 
         # Convert to MIDI note
-        midi_note = round(69 + 12 * np.log2(median_f0 / 440.0))
-        midi_note = max(0, min(127, midi_note))
+        nearest_midi_note = round(69 + 12 * np.log2(median_f0 / 440.0))
+        nearest_midi_note = max(0, min(127, nearest_midi_note))
+        midi_note: int | None = nearest_midi_note
+        if abs(median_f0 - midi_to_hz(nearest_midi_note)) > 0.01:
+            midi_note = None
 
         # Compute pitch jump to previous run
         if idx > 0:
@@ -133,8 +138,7 @@ def frames_to_events(
             voicing_flag=True,
             edited_by_user=False,
         )
-        # Add transcribed_pitch attribute (will be validated by model)
-        # We use object.__setattr__ since MusicalEvent is frozen
+        # Preserve the estimator-origin marker for in-memory consumers.
         object.__setattr__(event, "transcribed_pitch", True)
 
         events.append(event)
