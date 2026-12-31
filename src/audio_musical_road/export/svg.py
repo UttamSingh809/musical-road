@@ -1,29 +1,71 @@
+"""SVG export for annotated road groove layouts."""
+
 from __future__ import annotations
 
 import hashlib
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Protocol, cast
 
 import svgwrite
 
-from audio_musical_road.geometry.layout import Layout
+import audio_musical_road
+from audio_musical_road.geometry.layout import Layout, Segment
 from audio_musical_road.project.schema import ProjectFile
 from audio_musical_road.safety import get_safety_banner
 
-"""SVG export for annotated road groove layouts.
+CANVAS_WIDTH_PX = 1200
+CANVAS_HEIGHT_PX = 360
+LEFT_PAD_PX = 48
+RIGHT_PAD_PX = 48
+ROAD_WIDTH_PX = CANVAS_WIDTH_PX - LEFT_PAD_PX - RIGHT_PAD_PX
 
-This module renders a deterministic SVG layout with the mandatory safety
-banner. The SVG contains the banner twice: once in a visible header box,
-once in an SVG <metadata> tag for automated scanners.
-"""
+HEADER_TITLE_Y_PX = 28
+HEADER_METADATA_Y_PX = 48
+BANNER_X_PX = LEFT_PAD_PX
+BANNER_Y_PX = 62
+BANNER_WIDTH_PX = ROAD_WIDTH_PX
+BANNER_HEIGHT_PX = 30
+SEGMENT_STRIP_Y_PX = 118
+SEGMENT_STRIP_HEIGHT_PX = 44
+ROAD_Y_PX = 166
+ROAD_HEIGHT_PX = 90
+GROOVE_HEIGHT_PX = 56
+CHAINAGE_AXIS_Y_PX = 272
+FOOTER_DIVIDER_Y_PX = 318
+FOOTER_TEXT_Y_PX = 342
 
-# SVG constants
-HEADER_HEIGHT_RATIO = 0.15  # Top 15% for header
-FOOTER_HEIGHT_RATIO = 0.10  # Bottom 10% for footer
-LANE_HEIGHT_MM = 40  # Lane band height in mm (SVG units)
-CHAINAGE_TICK_INTERVAL_M = 5  # Chainage axis tick every 5 m
-GROOVE_TICK_HEIGHT_MM = 3  # Groove tick mark height in mm
-DEPTH_SCALE = 1.0  # Depth is 1 SVG unit = 1 mm
+FONT_SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+FONT_MONO = "'JetBrains Mono', 'SFMono-Regular', Consolas, monospace"
+
+
+class _SvgElement(Protocol):
+    def add(self, element: _SvgElement) -> _SvgElement: ...
+
+    def set_desc(
+        self,
+        title: str | None = None,
+        desc: str | None = None,
+    ) -> None: ...
+
+
+class _SvgDrawing(Protocol):
+    attribs: dict[str, str]
+
+    def add(self, element: _SvgElement) -> _SvgElement: ...
+
+    def g(self, **attributes: object) -> _SvgElement: ...
+
+    def line(self, **attributes: object) -> _SvgElement: ...
+
+    def rect(self, **attributes: object) -> _SvgElement: ...
+
+    def set_metadata(self, xmldata: ET.Element) -> None: ...
+
+    def text(self, text: str, **attributes: object) -> _SvgElement: ...
+
+    def tostring(self) -> str: ...
 
 
 def _format_speed_kmh(speed_m_s: float) -> str:
@@ -32,14 +74,215 @@ def _format_speed_kmh(speed_m_s: float) -> str:
 
 
 def _format_mm(value_m: float) -> str:
-    """Format meters as mm with 1 decimal."""
+    """Format meters as millimetres with one decimal place."""
     return f"{value_m * 1000:.1f}"
 
 
 def _format_date(iso_date: str) -> str:
-    """Format ISO date for display."""
-    # Just use the date part
+    """Format an ISO timestamp as a date."""
     return iso_date.split("T")[0]
+
+
+def _chainage_x(chainage_m: float, chainage_scale_px_m: float) -> float:
+    """Map chainage in metres into the padded SVG road area."""
+    return LEFT_PAD_PX + chainage_m * chainage_scale_px_m
+
+
+def _choose_tick_interval(total_length_m: float) -> float:
+    """Choose a 1/2/5 x 10^n ruler interval for approximately 5-10 ticks."""
+    target_interval_m = total_length_m / 7
+    magnitude_m = 10 ** math.floor(math.log10(target_interval_m))
+    candidates_m = (
+        magnitude_m,
+        2 * magnitude_m,
+        5 * magnitude_m,
+        10 * magnitude_m,
+    )
+    return min(candidates_m, key=lambda interval_m: abs(total_length_m / interval_m - 7))
+
+
+def _segment_frequency_hz(segment: Segment, layout: Layout) -> float:
+    if segment.grooves:
+        return segment.grooves[0].predicted_frequency_hz
+    return segment.event.pitch_hz * layout.calibration_factor
+
+
+def _add_segment_header(
+    drawing: _SvgDrawing,
+    segment: Segment,
+    segment_index: int,
+    layout: Layout,
+    chainage_scale_px_m: float,
+) -> None:
+    start_x = _chainage_x(segment.start_chainage_m, chainage_scale_px_m)
+    end_x = _chainage_x(segment.end_chainage_m, chainage_scale_px_m)
+    segment_width_px = end_x - start_x
+    frequency_hz = _segment_frequency_hz(segment, layout)
+    repetition_mm = segment.repetition_distance_m * 1000
+    groove_count = len(segment.grooves)
+    tooltip = (
+        f"{segment.segment_id} · {frequency_hz:.1f} Hz · "
+        f"{repetition_mm:.1f} mm · {groove_count} grooves"
+    )
+
+    group = drawing.g(id=segment.segment_id)
+    group.set_desc(title=tooltip)
+    group.add(
+        drawing.rect(
+            insert=(start_x, SEGMENT_STRIP_Y_PX),
+            size=(segment_width_px, SEGMENT_STRIP_HEIGHT_PX),
+            fill="#f1f5f9" if segment_index % 2 == 0 else "#e0f2fe",
+            stroke="#cbd5e1",
+            stroke_width=1,
+        )
+    )
+
+    title_text = (
+        f"{segment.segment_id} · {frequency_hz:.0f} Hz"
+        if segment_width_px >= 120
+        else segment.segment_id
+    )
+    title = drawing.text(
+        title_text,
+        insert=((start_x + end_x) / 2, SEGMENT_STRIP_Y_PX + 17),
+        font_size="11px",
+        font_weight="bold",
+        font_family=FONT_MONO,
+        fill="#0f172a",
+        text_anchor="middle",
+    )
+    group.add(title)
+
+    if segment_width_px >= 145:
+        details = f"{repetition_mm:.1f} mm · {groove_count} grooves"
+        group.add(
+            drawing.text(
+                details,
+                insert=((start_x + end_x) / 2, SEGMENT_STRIP_Y_PX + 34),
+                font_size="10px",
+                font_family=FONT_MONO,
+                fill="#475569",
+                text_anchor="middle",
+            )
+        )
+    drawing.add(group)
+
+
+def _add_rest_gaps(
+    drawing: _SvgDrawing,
+    layout: Layout,
+    project: ProjectFile,
+    chainage_scale_px_m: float,
+) -> None:
+    if not project.design_parameters.preserve_rests:
+        return
+
+    for transition_index, transition in enumerate(layout.transitions):
+        if transition_index + 1 >= len(layout.segments):
+            continue
+        previous = layout.segments[transition_index]
+        following = layout.segments[transition_index + 1]
+        repetition_distance_m = max(
+            previous.repetition_distance_m,
+            following.repetition_distance_m,
+        )
+        if transition.length_m <= 2 * repetition_distance_m:
+            continue
+
+        start_x = _chainage_x(transition.start_chainage_m, chainage_scale_px_m)
+        end_x = _chainage_x(transition.end_chainage_m, chainage_scale_px_m)
+        gap_width_px = end_x - start_x
+        gap_group = drawing.g()
+        gap_group.set_desc(
+            title=(
+                f"Rest gap · {transition.length_m:.2f} m · "
+                f"{previous.segment_id} to {following.segment_id}"
+            )
+        )
+        gap_group.add(
+            drawing.rect(
+                insert=(start_x + 1, ROAD_Y_PX + 15),
+                size=(max(0, gap_width_px - 2), ROAD_HEIGHT_PX - 30),
+                fill="#e2e8f0",
+                fill_opacity=0.28,
+                stroke="#94a3b8",
+                stroke_width=1,
+                stroke_dasharray="4,4",
+            )
+        )
+        if gap_width_px >= 96:
+            rest_label = f"REST · {transition.length_m:.2f} m"
+        elif gap_width_px >= 36:
+            rest_label = "REST"
+        else:
+            rest_label = None
+        if rest_label is not None:
+            gap_group.add(
+                drawing.text(
+                    rest_label,
+                    insert=((start_x + end_x) / 2, ROAD_Y_PX + 12),
+                    font_size="10px",
+                    font_family=FONT_MONO,
+                    fill="#64748b",
+                    text_anchor="middle",
+                )
+            )
+        drawing.add(gap_group)
+
+
+def _add_chainage_ruler(
+    drawing: _SvgDrawing,
+    total_length_m: float,
+    chainage_scale_px_m: float,
+) -> None:
+    drawing.add(
+        drawing.line(
+            start=(LEFT_PAD_PX, CHAINAGE_AXIS_Y_PX),
+            end=(CANVAS_WIDTH_PX - RIGHT_PAD_PX, CHAINAGE_AXIS_Y_PX),
+            stroke="#64748b",
+            stroke_width=1,
+        )
+    )
+    tick_interval_m = _choose_tick_interval(total_length_m)
+    tick_count = int(total_length_m / tick_interval_m)
+    for tick_index in range(tick_count + 1):
+        chainage_m = tick_index * tick_interval_m
+        if chainage_m > total_length_m:
+            break
+        tick_x = _chainage_x(chainage_m, chainage_scale_px_m)
+        drawing.add(
+            drawing.line(
+                start=(tick_x, CHAINAGE_AXIS_Y_PX - 4),
+                end=(tick_x, CHAINAGE_AXIS_Y_PX + 4),
+                stroke="#64748b",
+                stroke_width=1,
+            )
+        )
+        label_x = min(
+            max(tick_x, LEFT_PAD_PX + 18),
+            CANVAS_WIDTH_PX - RIGHT_PAD_PX - 18,
+        )
+        drawing.add(
+            drawing.text(
+                f"{chainage_m:g} m",
+                insert=(label_x, 294),
+                font_size="11px",
+                font_family=FONT_MONO,
+                fill="#334155",
+                text_anchor="middle",
+            )
+        )
+
+    drawing.add(
+        drawing.text(
+            f"Total: {total_length_m:.2f} m",
+            insert=(CANVAS_WIDTH_PX - RIGHT_PAD_PX, 307),
+            font_size="10px",
+            font_family=FONT_MONO,
+            fill="#64748b",
+            text_anchor="end",
+        )
+    )
 
 
 def render_svg(
@@ -51,322 +294,179 @@ def render_svg(
 ) -> str:
     """Render an annotated layout SVG and return its SHA-256 hex digest.
 
-    The SVG structure:
-    - viewBox in metres (1 SVG unit = 1 m); scaled to fit width
-    - Header block (top 15%): title, safety banner in red box, metadata line
-    - Layout strip: horizontal lane with groove ticks, segments, transitions
-    - Footer block (bottom 10%): transformation log count, warnings, version
-
-    The safety banner appears twice:
-    1. In the header box (visible)
-    2. In an SVG <metadata> tag (for automated scanners)
-
-    Args:
-        layout: The Layout to render.
-        project: The ProjectFile for metadata.
-        path: Output path.
-        overwrite: If True, overwrite existing file. If False (default),
-                   raise FileExistsError if file exists.
-
-    Returns:
-        SHA-256 hex digest of the exact SVG bytes written.
-
-    Raises:
-        FileExistsError: If path exists and overwrite=False.
+    The SVG uses a fixed 1200 x 360 px canvas. Groove and chainage positions
+    are mapped from the existing layout without changing any geometry data.
     """
     if path.exists() and not overwrite:
         raise FileExistsError(f"File already exists: {path}")
 
-    # Create parent directories
     path.parent.mkdir(parents=True, exist_ok=True)
+    total_length_m = layout.total_length_m if layout.total_length_m > 0 else 1.0
+    chainage_scale_px_m = ROAD_WIDTH_PX / total_length_m
 
-    # Calculate layout dimensions
-    total_length_m = layout.total_length_m
-    if total_length_m <= 0:
-        total_length_m = 1.0  # Fallback
+    drawing = cast(
+        _SvgDrawing,
+        svgwrite.Drawing(
+            str(path),
+            size=(f"{CANVAS_WIDTH_PX}px", f"{CANVAS_HEIGHT_PX}px"),
+            viewBox=f"0 0 {CANVAS_WIDTH_PX} {CANVAS_HEIGHT_PX}",
+            profile="full",
+        ),
+    )
+    drawing.attribs["style"] = "background-color: #ffffff"
 
-    # SVG dimensions: width scales to content, height fixed for header+lane+footer
-    # Use 1 SVG unit = 1 mm for the lane area, but chainage in metres
-    # We'll scale chainage to fit a reasonable width
-    canvas_width_mm = 1200  # 1.2 m canvas width in mm
-    canvas_height_mm = 300  # 300 mm canvas height
+    metadata = ET.Element("metadata")
+    metadata.text = get_safety_banner()
+    drawing.set_metadata(metadata)
 
-    # Chainage scaling: 1 m = X mm on canvas
-    chainage_scale = canvas_width_mm / total_length_m if total_length_m > 0 else 1.0
-
-    # Y positions
-    header_height = canvas_height_mm * HEADER_HEIGHT_RATIO
-    footer_height = canvas_height_mm * FOOTER_HEIGHT_RATIO
-    lane_y_start = header_height
-    lane_y_center = lane_y_start + (canvas_height_mm - header_height - footer_height) / 2
-    footer_y_start = canvas_height_mm - footer_height
-
-    # Create SVG drawing
-    dwg = svgwrite.Drawing(
-        str(path),
-        size=(f"{canvas_width_mm}mm", f"{canvas_height_mm}mm"),
-        viewBox=f"0 0 {canvas_width_mm} {canvas_height_mm}",
-        profile="full",
+    drawing.add(
+        drawing.text(
+            "Audio-to-Musical-Road Layout Proposal",
+            insert=(LEFT_PAD_PX, HEADER_TITLE_Y_PX),
+            font_size="18px",
+            font_weight="bold",
+            font_family=FONT_SANS,
+            fill="#0f172a",
+        )
     )
 
-    # Add metadata tag with safety banner (for automated scanners)
-    metadata_elem = ET.Element("metadata")
-    metadata_elem.text = get_safety_banner()
-    dwg.set_metadata(metadata_elem)
-
-    # ===== HEADER BLOCK =====
-    # Background for header
-    header_bg = dwg.rect(
-        insert=(0, 0),
-        size=(canvas_width_mm, header_height),
-        fill="#f8f8f8",
-        stroke="#cccccc",
-        stroke_width=1,
-    )
-    dwg.add(header_bg)
-
-    # Title
-    title = dwg.text(
-        "Audio-to-Musical-Road Layout Proposal",
-        insert=(10, 20),
-        font_size=14,
-        font_weight="bold",
-        font_family="Arial, sans-serif",
-        fill="#333333",
-    )
-    dwg.add(title)
-
-    # Safety banner in a red-bordered box
-    banner_y = 35
-    banner_box_height = header_height - banner_y - 5
-    banner_box = dwg.rect(
-        insert=(10, banner_y),
-        size=(canvas_width_mm - 20, banner_box_height),
-        fill="#fff0f0",
-        stroke="#cc0000",
-        stroke_width=2,
-        rx=3,
-        ry=3,
-    )
-    dwg.add(banner_box)
-
-    banner_text = dwg.text(
-        get_safety_banner(),
-        insert=(15, banner_y + 15),
-        font_size=10,
-        font_family="monospace",
-        fill="#cc0000",
-    )
-    # Wrap text if needed (svgwrite doesn't auto-wrap, so we manually split)
-    # For now, use a single line; in production we'd use tspans
-    dwg.add(banner_text)
-
-    # Metadata line
     source_kind = project.source.kind
     speed_kmh = _format_speed_kmh(project.design_parameters.target_speed_m_s)
     width_mm = _format_mm(project.design_parameters.groove_width_m)
     depth_mm = _format_mm(project.design_parameters.groove_depth_m)
     created_date = _format_date(project.created_utc.isoformat())
-    proj_hash_short = project.project_hash[:12]
-
+    project_hash_prefix = project.project_hash[:12]
+    rest_mode = "Preserved" if project.design_parameters.preserve_rests else "Packed"
     metadata_line = (
-        f"Project {proj_hash_short} · created {created_date} · "
-        f"source {source_kind} · speed {speed_kmh} km/h · "
-        f"width {width_mm} mm · depth {depth_mm} mm"
+        f"{project_hash_prefix} · {created_date} · {source_kind} · "
+        f"{speed_kmh} km/h · {width_mm} mm · {depth_mm} mm · "
+        f"Rest mode: {rest_mode}"
     )
-    meta_text = dwg.text(
-        metadata_line,
-        insert=(10, header_height - 5),
-        font_size=9,
-        font_family="Arial, sans-serif",
-        fill="#666666",
+    drawing.add(
+        drawing.text(
+            metadata_line,
+            insert=(LEFT_PAD_PX, HEADER_METADATA_Y_PX),
+            font_size="12px",
+            font_family=FONT_MONO,
+            fill="#475569",
+        )
     )
-    dwg.add(meta_text)
 
-    # ===== LAYOUT STRIP =====
-    # Lane background
-    lane_bg = dwg.rect(
-        insert=(0, lane_y_start),
-        size=(canvas_width_mm, canvas_height_mm - header_height - footer_height),
-        fill="#ffffff",
-        stroke="#dddddd",
-        stroke_width=1,
-    )
-    dwg.add(lane_bg)
-
-    # Chainage axis line
-    axis_y = lane_y_center
-    axis = dwg.line(
-        start=(0, axis_y),
-        end=(canvas_width_mm, axis_y),
-        stroke="#999999",
-        stroke_width=1,
-        stroke_dasharray="5,5",
-    )
-    dwg.add(axis)
-
-    # Chainage ticks every 5 m
-    _ = CHAINAGE_TICK_INTERVAL_M * chainage_scale
-    num_ticks = int(total_length_m / CHAINAGE_TICK_INTERVAL_M) + 1
-    for i in range(num_ticks + 1):
-        chainage_m = i * CHAINAGE_TICK_INTERVAL_M
-        if chainage_m > total_length_m:
-            break
-        x = chainage_m * chainage_scale
-        # Tick mark
-        tick = dwg.line(
-            start=(x, axis_y - 5),
-            end=(x, axis_y + 5),
-            stroke="#666666",
+    drawing.add(
+        drawing.rect(
+            insert=(BANNER_X_PX, BANNER_Y_PX),
+            size=(BANNER_WIDTH_PX, BANNER_HEIGHT_PX),
+            rx=4,
+            ry=4,
+            fill="#fffbeb",
+            stroke="#f59e0b",
             stroke_width=1,
         )
-        dwg.add(tick)
-        # Label
-        label = dwg.text(
-            f"{chainage_m:.0f}",
-            insert=(x + 2, axis_y + 15),
-            font_size=7,
-            font_family="Arial, sans-serif",
-            fill="#666666",
+    )
+    drawing.add(
+        drawing.text(
+            get_safety_banner(),
+            insert=(CANVAS_WIDTH_PX / 2, BANNER_Y_PX + 19),
+            font_size="11px",
+            font_family=FONT_SANS,
+            fill="#92400e",
             text_anchor="middle",
         )
-        dwg.add(label)
-
-    # Render segments (note segments shaded alternately)
-    for seg_idx, segment in enumerate(layout.segments):
-        start_x = segment.start_chainage_m * chainage_scale
-        end_x = segment.end_chainage_m * chainage_scale
-        seg_width = end_x - start_x
-
-        # Alternating background
-        if seg_idx % 2 == 0:
-            seg_bg = dwg.rect(
-                insert=(start_x, lane_y_start),
-                size=(seg_width, canvas_height_mm - header_height - footer_height),
-                fill="#f5f5f5",
-                stroke="none",
-            )
-            dwg.add(seg_bg)
-
-        # Groove tick marks
-        for groove in segment.grooves:
-            groove_x = groove.chainage_m * chainage_scale
-            # Tick height proportional to depth (3-5 mm band)
-            tick_height = groove.depth_m * 1000 * DEPTH_SCALE  # depth in mm
-            tick_y_start = axis_y - tick_height / 2
-            tick_y_end = axis_y + tick_height / 2
-
-            groove_tick = dwg.line(
-                start=(groove_x, tick_y_start),
-                end=(groove_x, tick_y_end),
-                stroke="#333333",
-                stroke_width=0.5,
-            )
-            dwg.add(groove_tick)
-
-    # Render transitions (diagonal hatching)
-    for transition_idx, transition in enumerate(layout.transitions):
-        start_x = transition.start_chainage_m * chainage_scale
-        end_x = transition.end_chainage_m * chainage_scale
-        trans_width = end_x - start_x
-
-        if trans_width > 1:
-            # Hatching pattern using lines
-            num_hatches = max(1, int(trans_width / 2))
-            for i in range(num_hatches):
-                hatch_x = start_x + (i + 0.5) * trans_width / num_hatches
-                hatch = dwg.line(
-                    start=(hatch_x - 3, axis_y - 10),
-                    end=(hatch_x + 3, axis_y + 10),
-                    stroke="#cccccc",
-                    stroke_width=1,
-                    opacity=0.5,
-                )
-                dwg.add(hatch)
-
-        if project.design_parameters.preserve_rests and transition_idx + 1 < len(layout.segments):
-            previous = layout.segments[transition_idx]
-            following = layout.segments[transition_idx + 1]
-            if transition.length_m > 2 * max(
-                previous.repetition_distance_m,
-                following.repetition_distance_m,
-            ):
-                rest_line = dwg.line(
-                    start=(start_x, axis_y - 14),
-                    end=(end_x, axis_y - 14),
-                    stroke="#8c969f",
-                    stroke_width=1,
-                    stroke_dasharray="3,3",
-                )
-                dwg.add(rest_line)
-                rest_label = dwg.text(
-                    "REST",
-                    insert=((start_x + end_x) / 2, axis_y - 17),
-                    font_size=7,
-                    font_family="Arial, sans-serif",
-                    fill="#68727c",
-                    text_anchor="middle",
-                )
-                dwg.add(rest_label)
-
-    # ===== FOOTER BLOCK =====
-    footer_bg = dwg.rect(
-        insert=(0, footer_y_start),
-        size=(canvas_width_mm, footer_height),
-        fill="#f8f8f8",
-        stroke="#cccccc",
-        stroke_width=1,
     )
-    dwg.add(footer_bg)
 
-    # Transformation log count
-    trans_count = project.transformations.entry_count
-    trans_text = (
-        f"Transformation log: {trans_count} entries"
-        if trans_count > 0
+    for segment_index, segment in enumerate(layout.segments):
+        _add_segment_header(
+            drawing,
+            segment,
+            segment_index,
+            layout,
+            chainage_scale_px_m,
+        )
+
+    drawing.add(
+        drawing.rect(
+            insert=(LEFT_PAD_PX, ROAD_Y_PX),
+            size=(ROAD_WIDTH_PX, ROAD_HEIGHT_PX),
+            fill="#f8fafc",
+            stroke="none",
+        )
+    )
+    _add_rest_gaps(drawing, layout, project, chainage_scale_px_m)
+
+    for edge_y in (ROAD_Y_PX, ROAD_Y_PX + ROAD_HEIGHT_PX):
+        drawing.add(
+            drawing.line(
+                start=(LEFT_PAD_PX, edge_y),
+                end=(CANVAS_WIDTH_PX - RIGHT_PAD_PX, edge_y),
+                stroke="#94a3b8",
+                stroke_width=1.5,
+            )
+        )
+    drawing.add(
+        drawing.line(
+            start=(LEFT_PAD_PX, ROAD_Y_PX + ROAD_HEIGHT_PX / 2),
+            end=(CANVAS_WIDTH_PX - RIGHT_PAD_PX, ROAD_Y_PX + ROAD_HEIGHT_PX / 2),
+            stroke="#cbd5e1",
+            stroke_width=1,
+            stroke_dasharray="4,8",
+        )
+    )
+
+    groove_y_start = ROAD_Y_PX + (ROAD_HEIGHT_PX - GROOVE_HEIGHT_PX) / 2
+    groove_y_end = groove_y_start + GROOVE_HEIGHT_PX
+    for segment in layout.segments:
+        spacing_px = segment.repetition_distance_m * chainage_scale_px_m
+        groove_stroke_width_px = min(1.4, max(0.35, spacing_px * 0.18))
+        for groove in segment.grooves:
+            groove_x = _chainage_x(groove.chainage_m, chainage_scale_px_m)
+            drawing.add(
+                drawing.line(
+                    start=(groove_x, groove_y_start),
+                    end=(groove_x, groove_y_end),
+                    stroke="#1e293b",
+                    stroke_width=groove_stroke_width_px,
+                )
+            )
+
+    _add_chainage_ruler(drawing, total_length_m, chainage_scale_px_m)
+
+    drawing.add(
+        drawing.line(
+            start=(LEFT_PAD_PX, FOOTER_DIVIDER_Y_PX),
+            end=(CANVAS_WIDTH_PX - RIGHT_PAD_PX, FOOTER_DIVIDER_Y_PX),
+            stroke="#e2e8f0",
+            stroke_width=1,
+        )
+    )
+    transformation_count = project.transformations.entry_count
+    transformation_word = "entry" if transformation_count == 1 else "entries"
+    transformation_text = (
+        f"Transformation log: {transformation_count} {transformation_word}"
+        if transformation_count
         else "Transformation log: none"
     )
-    trans_label = dwg.text(
-        trans_text,
-        insert=(10, footer_y_start + 15),
-        font_size=9,
-        font_family="Arial, sans-serif",
-        fill="#333333",
+    warning_count = len(project.constraints.warnings)
+    warning_text = f"Warnings: {warning_count}" if warning_count else "Warnings: none"
+    drawing.add(
+        drawing.text(
+            f"{transformation_text} · {warning_text}",
+            insert=(LEFT_PAD_PX, FOOTER_TEXT_Y_PX),
+            font_size="11px",
+            font_family=FONT_SANS,
+            fill="#b45309" if warning_count else "#475569",
+        )
     )
-    dwg.add(trans_label)
-
-    # Warnings
-    warn_count = len(project.constraints.warnings)
-    warn_text = f"Warnings: {warn_count}" if warn_count > 0 else "Warnings: none"
-    warn_label = dwg.text(
-        warn_text,
-        insert=(10, footer_y_start + 30),
-        font_size=9,
-        font_family="Arial, sans-serif",
-        fill="#cc6600" if warn_count > 0 else "#333333",
+    drawing.add(
+        drawing.text(
+            f"audio-musical-road {audio_musical_road.__version__}",
+            insert=(CANVAS_WIDTH_PX - RIGHT_PAD_PX, FOOTER_TEXT_Y_PX),
+            font_size="11px",
+            font_family=FONT_MONO,
+            fill="#64748b",
+            text_anchor="end",
+        )
     )
-    dwg.add(warn_label)
 
-    # Version
-    version_text = f"This file was generated by audio-musical-road {project.software_version}"
-    version_label = dwg.text(
-        version_text,
-        insert=(canvas_width_mm - 10, footer_y_start + footer_height - 5),
-        font_size=8,
-        font_family="Arial, sans-serif",
-        fill="#999999",
-        text_anchor="end",
-    )
-    dwg.add(version_label)
-
-    # Write SVG and compute hash
-    svg_string = dwg.tostring()
-    svg_bytes = svg_string.encode("utf-8")
-
-    # Compute hash
-    sha256_hash = hashlib.sha256(svg_bytes).hexdigest()
-
-    # Write to file
+    svg_bytes = drawing.tostring().encode("utf-8")
     path.write_bytes(svg_bytes)
-
-    return sha256_hash
+    return hashlib.sha256(svg_bytes).hexdigest()
