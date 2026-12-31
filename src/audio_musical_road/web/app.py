@@ -37,17 +37,22 @@ from audio_musical_road.errors import (
     MusicalRoadError,
     ReproducibilityError,
 )
+from audio_musical_road.melody.ingest import read_melody
 from audio_musical_road.melody.schemas import Melody
 from audio_musical_road.project.reproduce import reproduce
 from audio_musical_road.safety import get_safety_banner
+from audio_musical_road.web.advisor import advise_melody
 from audio_musical_road.web.pipeline import (
     build_compiled_project,
+    create_transposed_candidate,
     export_proposal_dxf,
     prepare_manual_compile,
     prepare_transcribed_compile,
     transcribe_to_run,
 )
 from audio_musical_road.web.schemas import (
+    AdvisorRequest,
+    AdvisorResponse,
     CompileRequest,
     CompileResponse,
     ConfirmRequest,
@@ -58,6 +63,8 @@ from audio_musical_road.web.schemas import (
     ReproduceRequest,
     ReproduceResponse,
     TranscribeResponse,
+    TransposeRequest,
+    TransposeResponse,
 )
 from audio_musical_road.web.storage import (
     create_run,
@@ -238,6 +245,49 @@ def create_app() -> FastAPI:
             hop_length=hop_length,
             min_note_duration_s=min_note_duration_s,
             audio_file=result.audio_file,
+        )
+
+    @api.post("/advise", response_model=AdvisorResponse)
+    def advise_endpoint(request: AdvisorRequest) -> AdvisorResponse:
+        if request.melody is not None:
+            melody = request.melody
+        else:
+            assert request.run_id is not None
+            run_dir = resolve_run(request.run_id)
+            candidate_path = run_dir / "candidate_melody.json"
+            manual_path = run_dir / "manual_melody.json"
+            confirmed_path = run_dir / "confirmed_melody.json"
+            melody_path = next(
+                (path for path in (candidate_path, manual_path, confirmed_path) if path.is_file()),
+                None,
+            )
+            if melody_path is None:
+                raise ConfirmationRequiredError(
+                    f"no melody found for run {request.run_id} — "
+                    "transcribe or compile a melody first"
+                )
+            melody = read_melody(melody_path)
+        return advise_melody(melody, request.speed_kmh)
+
+    @api.post("/melody/transpose", response_model=TransposeResponse)
+    def transpose_endpoint(request: TransposeRequest) -> TransposeResponse:
+        source_run_dir = resolve_run(request.run_id)
+        destination_run_dir, new_run_id = create_run()
+        candidate = create_transposed_candidate(
+            source_run_dir=source_run_dir,
+            destination_run_dir=destination_run_dir,
+            semitones=request.semitones,
+        )
+        logger.info(
+            "created unconfirmed transposed run %s from %s (%+d semitones)",
+            new_run_id,
+            request.run_id,
+            request.semitones,
+        )
+        return TransposeResponse(
+            run_id=new_run_id,
+            candidate_melody=candidate,
+            safety_notice=get_safety_banner(),
         )
 
     @api.post("/melody/confirm", response_model=ConfirmResponse)

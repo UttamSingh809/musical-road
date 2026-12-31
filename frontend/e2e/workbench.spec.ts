@@ -175,3 +175,83 @@ test("manual melody rest preservation extends the layout and remains playable", 
   await page.getByRole("button", { name: "Verify Reproducibility" }).click();
   await expect(page.getByText("MATCHED", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 });
+
+test("manual advisor transposes pitches and drift playback returns to play state", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Manual Melody" }).click();
+  await page.getByRole("button", { name: "Load G4-A4-B4-C5 Test Scale" }).click();
+
+  const advisor = page.getByRole("region", { name: "Feasibility Advisor" });
+  await expect(advisor.getByText("FEASIBLE", { exact: true })).toBeVisible({ timeout: 10_000 });
+  const firstPitch = page.getByLabel("Pitch Hz row 1");
+  await firstPitch.fill("1200");
+  const applyTranspose = advisor.getByRole("button", { name: /Apply Suggested Transpose/ });
+  await expect(applyTranspose).toBeVisible({ timeout: 10_000 });
+  await applyTranspose.click();
+  await expect(firstPitch).not.toHaveValue("1200");
+  await expect(advisor.getByText("FEASIBLE", { exact: true })).toBeVisible({ timeout: 10_000 });
+
+  const pitchBeforeSemitone = Number(await firstPitch.inputValue());
+  await page.getByRole("button", { name: "Lower row 1 by one semitone" }).click();
+  const pitchAfterSemitone = Number(await firstPitch.inputValue());
+  expect(pitchAfterSemitone).toBeCloseTo(pitchBeforeSemitone * 2 ** (-1 / 12), 6);
+  await expect(advisor.getByText("FEASIBLE", { exact: true })).toBeVisible({ timeout: 10_000 });
+
+  await page.getByRole("button", { name: "Compile Proposal" }).click();
+  await expect(page.getByText("PROPOSAL COMPILED", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const driftSlider = page.getByLabel("Playback speed drift (%)");
+  await driftSlider.evaluate((element) => {
+    const slider = element as HTMLInputElement;
+    slider.value = "110";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(driftSlider).toHaveValue("110");
+  const playCompiled = page.getByRole("button", { name: "Play Compiled Pitches" });
+  await expect(playCompiled).toBeEnabled();
+  await playCompiled.click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play Compiled Pitches" })).toBeEnabled({
+    timeout: 10_000,
+  });
+});
+
+test("transposing a confirmed audio candidate requires a fresh confirmation", async ({ page }) => {
+  const wavPath = join(tmpdir(), `musical-road-e2e-transpose-${Date.now()}.wav`);
+  writeSineScaleWav(wavPath);
+  try {
+    await page.goto("/");
+    await page.getByLabel("Audio file").setInputFiles(wavPath);
+    await page.getByRole("button", { name: "Transcribe Audio" }).click();
+    await expect(page.getByText("UNCONFIRMED CANDIDATE", { exact: true }).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    const runDisplay = page.locator(".run-id code");
+    const originalRunId = await runDisplay.textContent();
+
+    await page.getByLabel("Reviewer Name (--as)").fill("E2E Reviewer");
+    await page.getByLabel("Review Summary (--note)").fill("Reviewed before transposition.");
+    await page.getByRole("button", { name: "Confirm Candidate Melody" }).click();
+    await expect(page.getByText("CONFIRMED", { exact: true }).first()).toBeVisible();
+
+    await page.getByLabel("Speed (km/h)").fill("40");
+    const advisor = page.getByRole("region", { name: "Feasibility Advisor" });
+    const applyTranspose = advisor.getByRole("button", { name: /Apply Suggested Transpose/ });
+    await expect(applyTranspose).toBeVisible({ timeout: 10_000 });
+    await applyTranspose.click();
+
+    await expect(runDisplay).not.toHaveText(originalRunId ?? "");
+    await expect(page.getByText("AWAITING REVIEW", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("CONFIRMED", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Confirm Candidate Melody" })).toBeEnabled();
+
+    await page.getByRole("button", { name: "Confirm Candidate Melody" }).click();
+    await expect(page.getByText("CONFIRMED", { exact: true }).first()).toBeVisible();
+    await page.getByRole("button", { name: "Compile Proposal" }).click();
+    await expect(page.getByText("PROPOSAL COMPILED", { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    if (existsSync(wavPath)) rmSync(wavPath);
+  }
+});

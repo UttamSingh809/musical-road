@@ -17,8 +17,13 @@ export async function playMelodyEvents(
   options: {
     onNoteChange?: (index: number | null) => void;
     onPlaybackEnd?: () => void;
+    playbackRate?: number;
   } = {},
 ): Promise<PreviewResult> {
+  const playbackRate = options.playbackRate ?? 1;
+  if (!Number.isFinite(playbackRate) || playbackRate <= 0) {
+    return { error: "Playback rate must be a finite positive number." };
+  }
   if (typeof window === "undefined" || typeof window.AudioContext !== "function") {
     return { error: "Web Audio is unavailable in this browser." };
   }
@@ -53,8 +58,8 @@ export async function playMelodyEvents(
 
     events.forEach((event, index) => {
       if (!Number.isFinite(event.pitch_hz) || event.pitch_hz <= 0) return;
-      const startOffsetS = Math.max(0, event.start_time_s);
-      const durationS = Math.max(0.01, event.duration_s);
+      const startOffsetS = Math.max(0, event.start_time_s / playbackRate);
+      const durationS = Math.max(0.01, event.duration_s / playbackRate);
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       const startTime = baseTime + startOffsetS;
@@ -62,7 +67,7 @@ export async function playMelodyEvents(
       const fadeDurationS = Math.min(0.015, durationS / 3);
 
       oscillator.type = "sine";
-      oscillator.frequency.setValueAtTime(event.pitch_hz, startTime);
+      oscillator.frequency.setValueAtTime(event.pitch_hz * playbackRate, startTime);
       gain.gain.setValueAtTime(0.0001, startTime);
       gain.gain.linearRampToValueAtTime(0.18, startTime + fadeDurationS);
       gain.gain.setValueAtTime(0.18, Math.max(startTime + fadeDurationS, endTime - fadeDurationS));

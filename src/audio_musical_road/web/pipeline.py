@@ -7,6 +7,7 @@ physics, geometry, segmentation, hashing, constraint, or DXF implementation.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,7 +27,7 @@ from audio_musical_road.export.dxf import write_dxf
 from audio_musical_road.export.svg import render_svg
 from audio_musical_road.geometry.layout import Layout, compile_layout
 from audio_musical_road.melody.ingest import read_melody, write_melody_json
-from audio_musical_road.melody.schemas import Melody
+from audio_musical_road.melody.schemas import Melody, PreprocessingStep
 from audio_musical_road.physics.calibration import DEFAULT_CALIBRATION_FACTOR, CalibrationParameters
 from audio_musical_road.physics.units import kmh_to_m_s, mm_to_m
 from audio_musical_road.project import build_project, load_project, save_project
@@ -224,6 +225,122 @@ def _load_transcription_inputs(run_dir: Path) -> tuple[Melody, dict[str, object]
     return read_melody(candidate_path), inspection
 
 
+def create_transposed_candidate(
+    *,
+    source_run_dir: Path,
+    destination_run_dir: Path,
+    semitones: int,
+) -> Melody:
+    """Create a logged, unconfirmed transposed candidate in a fresh run.
+
+    The source audio and inspection metadata are copied so compilation can
+    re-derive and verify the original transcription. Confirmation artifacts
+    are never copied or created.
+    """
+    candidate, inspection = _load_transcription_inputs(source_run_dir)
+    if candidate.source != "transcribed" or any(
+        event.source != "transcribed" for event in candidate.events
+    ):
+        raise ConfirmationRequiredError(
+            f"run {source_run_dir.name} is not a transcribed candidate — "
+            "transpose only a melody produced by audio transcription"
+        )
+
+    inspection_path = source_run_dir / "inspection.json"
+    audio_file = _as_str(inspection.get("audio_file"), "")
+    if not audio_file or Path(audio_file).name != audio_file:
+        raise ConfirmationRequiredError(
+            f"inspection metadata for run {source_run_dir.name} has an invalid audio_file — "
+            "restore the transcription artifacts"
+        )
+    source_audio = (source_run_dir / audio_file).resolve()
+    if source_audio.parent != source_run_dir.resolve() or not source_audio.is_file():
+        raise ConfirmationRequiredError(
+            f"source audio {audio_file!r} not found in run {source_run_dir.name} — "
+            "re-run transcription to restore the source"
+        )
+
+    factor = 2 ** (semitones / 12)
+    events = [
+        event.model_copy(
+            update={
+                "pitch_hz": event.pitch_hz * factor,
+                "midi_note": None,
+                "edited_by_user": True,
+            }
+        )
+        for event in candidate.events
+    ]
+    step = PreprocessingStep(
+        name="transpose",
+        timestamp_utc=datetime.now(UTC),
+        details={"semitones": semitones, "factor": factor},
+    )
+    transposed = Melody.model_validate(
+        {
+            **candidate.model_dump(),
+            "events": [event.model_dump() for event in events],
+            "preprocessing_log": [
+                *candidate.preprocessing_log,
+                step.model_dump(),
+            ],
+        }
+    )
+
+    shutil.copy2(inspection_path, destination_run_dir / "inspection.json")
+    shutil.copy2(source_audio, destination_run_dir / audio_file)
+    write_melody_json(transposed, destination_run_dir / "candidate_melody.json")
+    return transposed
+
+
+def _replay_transposition_steps(
+    melody: Melody,
+    steps: list[PreprocessingStep],
+) -> Melody:
+    """Replay and validate explicit transpose provenance on a candidate."""
+    events = list(melody.events)
+    for step in steps:
+        if step.name != "transpose":
+            continue
+        semitones = step.details.get("semitones")
+        factor = step.details.get("factor")
+        if (
+            type(semitones) is not int
+            or semitones == 0
+            or not -24 <= semitones <= 24
+            or isinstance(factor, bool)
+            or not isinstance(factor, (int, float))
+            or not math.isfinite(factor)
+            or factor <= 0
+            or not math.isclose(
+                factor,
+                2 ** (semitones / 12),
+                rel_tol=1e-12,
+                abs_tol=0.0,
+            )
+        ):
+            raise ConfirmationRequiredError(
+                f"transposition provenance in melody {melody.melody_id!r} is invalid — "
+                "restore a candidate created by /api/melody/transpose"
+            )
+        events = [
+            event.model_copy(
+                update={
+                    "pitch_hz": event.pitch_hz * factor,
+                    "midi_note": None,
+                    "edited_by_user": True,
+                }
+            )
+            for event in events
+        ]
+    return Melody.model_validate(
+        {
+            **melody.model_dump(),
+            "events": [event.model_dump() for event in events],
+        }
+    )
+
+
 def prepare_transcribed_compile(run_dir: Path) -> TranscribedInputs:
     """Load a confirmed pair and re-derive the estimator track for compilation.
 
@@ -256,11 +373,15 @@ def prepare_transcribed_compile(run_dir: Path) -> TranscribedInputs:
         hop_length=hop_length,
         min_note_duration_s=min_note_duration_s,
     )
-    if not _events_equal(_stored_candidate, rederived.melody):
+    verified_candidate = _replay_transposition_steps(
+        rederived.melody,
+        _stored_candidate.preprocessing_log,
+    )
+    if not _events_equal(_stored_candidate, verified_candidate):
         raise ReproducibilityError(
             what="candidate melody",
             expected_hash=melody_hash(_stored_candidate),
-            got_hash=melody_hash(rederived.melody),
+            got_hash=melody_hash(verified_candidate),
         )
 
     compiled = run_dir / "compiled"

@@ -1,11 +1,13 @@
 import { ListPlus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { FeasibilityAdvisor } from "./FeasibilityAdvisor";
 import type { CandidateEvent, CandidateMelody } from "../types";
 import { Notice } from "../ui";
 
 interface ManualMelodyProps {
   melody: CandidateMelody | null;
+  speedKmh: number;
   onChange: (melody: CandidateMelody) => void;
 }
 
@@ -38,7 +40,7 @@ function emptyMelody(events: CandidateEvent[]): CandidateMelody {
   };
 }
 
-export function ManualMelody({ melody, onChange }: ManualMelodyProps) {
+export function ManualMelody({ melody, speedKmh, onChange }: ManualMelodyProps) {
   const [paste, setPaste] = useState("");
   const [pasteError, setPasteError] = useState<string | null>(null);
   const events = melody?.events ?? [];
@@ -47,9 +49,27 @@ export function ManualMelody({ melody, onChange }: ManualMelodyProps) {
 
   const updateEvent = (index: number, field: "pitch_hz" | "start_time_s" | "duration_s", value: number) => {
     const next = events.map((event, eventIndex) =>
-      eventIndex === index ? { ...event, [field]: value } : event,
+      eventIndex === index
+        ? { ...event, [field]: value, ...(field === "pitch_hz" ? { midi_note: null } : {}) }
+        : event,
     );
     updateEvents(next);
+  };
+
+  const transposeEvent = (index: number, semitones: number) => {
+    updateEvents(events.map((event, eventIndex) =>
+      eventIndex === index
+        ? { ...event, pitch_hz: event.pitch_hz * 2 ** (semitones / 12), midi_note: null }
+        : event,
+    ));
+  };
+
+  const transposeMelody = async (semitones: number) => {
+    updateEvents(events.map((event) => ({
+      ...event,
+      pitch_hz: event.pitch_hz * 2 ** (semitones / 12),
+      midi_note: null,
+    })));
   };
 
   const loadPreset = () => {
@@ -142,15 +162,35 @@ export function ManualMelody({ melody, onChange }: ManualMelodyProps) {
                   <tr key={event.id}>
                     <td className="mono">{index + 1}</td>
                     <td>
-                      <input
-                        aria-label={`Pitch Hz row ${index + 1}`}
-                        type="number"
-                        min={50}
-                        max={1200}
-                        step={0.01}
-                        value={event.pitch_hz}
-                        onChange={(change) => updateEvent(index, "pitch_hz", Number(change.currentTarget.value))}
-                      />
+                      <div className="manual-pitch-control">
+                        <input
+                          aria-label={`Pitch Hz row ${index + 1}`}
+                          type="number"
+                          min={50}
+                          max={1200}
+                          step={0.01}
+                          value={event.pitch_hz}
+                          onChange={(change) => updateEvent(index, "pitch_hz", Number(change.currentTarget.value))}
+                        />
+                        <div className="manual-pitch-buttons">
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Lower row ${index + 1} by one semitone`}
+                            onClick={() => transposeEvent(index, -1)}
+                          >
+                            −1
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Raise row ${index + 1} by one semitone`}
+                            onClick={() => transposeEvent(index, 1)}
+                          >
+                            +1
+                          </button>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <input
@@ -193,6 +233,16 @@ export function ManualMelody({ melody, onChange }: ManualMelodyProps) {
           <ListPlus size={16} aria-hidden="true" /> Add Row
         </button>
       </div>
+
+      {melody !== null && events.length > 0 && (
+        <FeasibilityAdvisor
+          melody={melody}
+          runId={null}
+          speedKmh={speedKmh}
+          transposeBusy={false}
+          onApplyTranspose={transposeMelody}
+        />
+      )}
 
       <details className="panel">
         <summary>Paste Melody JSON</summary>

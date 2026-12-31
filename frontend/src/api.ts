@@ -1,11 +1,13 @@
 import type {
   ApiErrorBody,
+  AdvisorResponse,
   CandidateMelody,
   CompileResponse,
   ConfirmResponse,
   DxfExportResponse,
   ReproduceResponse,
   TranscribeResponse,
+  TransposeResponse,
 } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
@@ -68,6 +70,14 @@ export const api = {
     review_summary: string;
   }): Promise<ConfirmResponse> =>
     postJson<ConfirmResponse>("/api/melody/confirm", payload),
+
+  advise: (payload:
+    | { run_id: string; speed_kmh: number }
+    | { melody: CandidateMelody; speed_kmh: number }): Promise<AdvisorResponse> =>
+    postJson<AdvisorResponse>("/api/advise", payload),
+
+  transpose: (payload: { run_id: string; semitones: number }): Promise<TransposeResponse> =>
+    postJson<TransposeResponse>("/api/melody/transpose", payload),
 
   compile: (payload:
     | {

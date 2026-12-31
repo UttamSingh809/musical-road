@@ -425,3 +425,168 @@ def test_confirm_rejects_empty_confirmer(client: TestClient, tmp_path: Path) -> 
         json={"run_id": run_id, "confirmer": "   ", "review_summary": "Reviewed"},
     )
     assert response.status_code == 400
+
+
+def test_advisor_flags_e5_and_suggests_a_feasible_downward_shift(
+    client: TestClient,
+) -> None:
+    melody = _manual_melody()
+    melody["events"].append(
+        {
+            **melody["events"][-1],
+            "id": "manual_high",
+            "pitch_hz": 659.25,
+            "midi_note": None,
+            "start_time_s": 1.8,
+        }
+    )
+    response = client.post(
+        "/api/advise",
+        json={"melody": melody, "speed_kmh": 60.0},
+    )
+
+    assert response.status_code == 200, response.text
+    report = response.json()
+    high_note = next(note for note in report["notes"] if note["event_id"] == "manual_high")
+    assert high_note["status"] == "violation"
+    assert high_note["repetition_distance_mm"] == pytest.approx(25.27, abs=0.02)
+    assert report["suggested_semitone_shift"] == -3
+    shifted_pitch_hz = 659.25 * 2 ** (-3 / 12)
+    assert (60 / 3.6) / shifted_pitch_hz >= 0.030
+    assert (60 / 3.6) / (659.25 * 2 ** (-2 / 12)) < 0.030
+    assert report["suggested_speed_kmh"] is None
+    assert "not a construction specification" in report["safety_notice"]
+
+
+def test_advisor_reports_tolerance_warning_and_repetition_distance_scales_with_speed(
+    client: TestClient,
+) -> None:
+    melody = _manual_melody()
+    melody["events"][2]["pitch_hz"] = 540.0
+    melody["events"][2]["midi_note"] = None
+    at_60 = client.post("/api/advise", json={"melody": melody, "speed_kmh": 60.0})
+    at_45 = client.post("/api/advise", json={"melody": melody, "speed_kmh": 45.0})
+
+    assert at_60.status_code == 200, at_60.text
+    assert at_45.status_code == 200, at_45.text
+    report_60 = at_60.json()
+    report_45 = at_45.json()
+    c5_at_60 = next(note for note in report_60["notes"] if note["event_id"] == "manual_3")
+    c5_at_45 = next(note for note in report_45["notes"] if note["event_id"] == "manual_3")
+    assert c5_at_60["status"] == "warning"
+    assert c5_at_60["repetition_distance_mm"] == pytest.approx(30.86, abs=0.02)
+    assert c5_at_45["repetition_distance_mm"] / c5_at_60["repetition_distance_mm"] == pytest.approx(
+        0.75,
+        rel=1e-6,
+    )
+
+
+def test_advisor_flags_speed_outside_canonical_range(client: TestClient) -> None:
+    response = client.post(
+        "/api/advise",
+        json={"melody": _manual_melody(), "speed_kmh": 61.0},
+    )
+
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["feasible"] is False
+    assert "speed_in_range" in report["speed_violation"]
+
+
+def test_advisor_is_read_only_for_inline_melody(client: TestClient, run_root: Path) -> None:
+    response = client.post(
+        "/api/advise",
+        json={"melody": _manual_melody(), "speed_kmh": 60.0},
+    )
+
+    assert response.status_code == 200, response.text
+    assert not run_root.exists()
+
+
+def test_transpose_creates_fresh_unconfirmed_run_and_compile_requires_confirmation(
+    client: TestClient, run_root: Path, tmp_path: Path
+) -> None:
+    audio = _write_tone(tmp_path / "transpose-source.wav")
+    source = _transcribe(client, audio)
+    source_run_id = str(source["run_id"])
+    source_confirmation = client.post(
+        "/api/melody/confirm",
+        json={
+            "run_id": source_run_id,
+            "confirmer": "Reviewer A",
+            "review_summary": "Reviewed before transposition",
+        },
+    )
+    assert source_confirmation.status_code == 200, source_confirmation.text
+
+    transposed_response = client.post(
+        "/api/melody/transpose",
+        json={"run_id": source_run_id, "semitones": -1},
+    )
+    assert transposed_response.status_code == 200, transposed_response.text
+    transposed = transposed_response.json()
+    transposed_run_id = str(transposed["run_id"])
+    assert transposed_run_id != source_run_id
+    assert transposed["status"] == "unconfirmed"
+    original_event = source["candidate_melody"]["events"][0]
+    transposed_event = transposed["candidate_melody"]["events"][0]
+    assert transposed_event["pitch_hz"] == pytest.approx(
+        original_event["pitch_hz"] * 2 ** (-1 / 12),
+    )
+    assert transposed_event["confidence"] == original_event["confidence"]
+    assert transposed_event["voicing_flag"] == original_event["voicing_flag"]
+    assert transposed_event["source"] == original_event["source"]
+    transpose_steps = [
+        step
+        for step in transposed["candidate_melody"]["preprocessing_log"]
+        if step["name"] == "transpose"
+    ]
+    assert len(transpose_steps) == 1
+    assert transpose_steps[0]["details"]["semitones"] == -1
+    assert transpose_steps[0]["details"]["factor"] == pytest.approx(2 ** (-1 / 12))
+
+    transposed_run_dir = run_root / transposed_run_id
+    assert (transposed_run_dir / "candidate_melody.json").is_file()
+    assert (transposed_run_dir / "inspection.json").is_file()
+    assert (transposed_run_dir / "source_audio.wav").is_file()
+    assert not (transposed_run_dir / "confirmed_melody.json").exists()
+    assert not (transposed_run_dir / "confirmation.json").exists()
+    blocked_compile = client.post(
+        "/api/compile",
+        json={
+            "run_id": transposed_run_id,
+            "speed_kmh": 60.0,
+            "width_mm": 24.0,
+            "depth_mm": 4.0,
+        },
+    )
+    assert blocked_compile.status_code == 409
+
+    fresh_confirmation = client.post(
+        "/api/melody/confirm",
+        json={
+            "run_id": transposed_run_id,
+            "confirmer": "Reviewer B",
+            "review_summary": "Reviewed the transposed candidate",
+        },
+    )
+    assert fresh_confirmation.status_code == 200, fresh_confirmation.text
+    compiled = _compile(client, transposed_run_id)
+    assert compiled["source_kind"] == "transcribed"
+    assert compiled["confirmed"] is True
+
+
+@pytest.mark.parametrize(
+    "semitones",
+    [0, -25, 25, 1.5],
+    ids=["zero", "below-limit", "above-limit", "fractional"],
+)
+def test_transpose_rejects_invalid_semitone_shifts(
+    client: TestClient, semitones: int | float
+) -> None:
+    response = client.post(
+        "/api/melody/transpose",
+        json={"run_id": "0123456789abcdef", "semitones": semitones},
+    )
+
+    assert response.status_code == 422

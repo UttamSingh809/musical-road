@@ -348,6 +348,35 @@ code {
   margin-top: 8px;
 }
 
+.manual-pitch-control {
+  display: grid;
+  gap: 4px;
+}
+
+.manual-pitch-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.manual-pitch-buttons .icon-button {
+  min-width: 34px;
+  padding: 3px 6px;
+}
+
+.feasibility-advisor .panel-intro {
+  margin-top: 0;
+}
+
+.advisor-notes {
+  margin: 8px 0;
+}
+
+.advisor-notes li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .active-note-row {
   background: var(--amber-soft);
   box-shadow: inset 3px 0 0 var(--amber);

@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from audio_musical_road.melody.schemas import Melody
 
@@ -113,6 +113,65 @@ class CompileResponse(_Strict):
     source_kind: Literal["manual", "transcribed"]
     confirmed: bool
     preserve_rests: bool
+
+
+class AdvisorRequest(_Strict):
+    """Request a read-only feasibility report for a run or inline melody."""
+
+    run_id: str | None = Field(default=None, min_length=1)
+    melody: Melody | None = None
+    speed_kmh: float = Field(default=60.0, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_input_source(self) -> AdvisorRequest:
+        if (self.run_id is None) == (self.melody is None):
+            raise ValueError("provide exactly one of run_id or melody")
+        return self
+
+
+class AdvisorNote(_Strict):
+    """Feasibility result for one event."""
+
+    event_id: str
+    pitch_hz: float
+    repetition_distance_mm: float
+    status: Literal["violation", "warning", "ok"]
+
+
+class AdvisorResponse(_Strict):
+    """Read-only feasibility report and optional remediation suggestions."""
+
+    speed_kmh: float
+    feasible: bool
+    notes: list[AdvisorNote]
+    max_pitch_hz: float
+    min_repetition_distance_mm: float
+    speed_violation: str | None
+    suggested_semitone_shift: int | None
+    suggested_speed_kmh: float | None
+    safety_notice: str
+
+
+class TransposeRequest(_Strict):
+    """Request a logged semitone shift of a transcribed candidate."""
+
+    run_id: str = Field(min_length=1)
+    semitones: int = Field(ge=-24, le=24, strict=True)
+
+    @model_validator(mode="after")
+    def _validate_semitones(self) -> TransposeRequest:
+        if self.semitones == 0:
+            raise ValueError("semitones must be non-zero")
+        return self
+
+
+class TransposeResponse(_Strict):
+    """Fresh, unconfirmed candidate produced by explicit transposition."""
+
+    run_id: str
+    candidate_melody: Melody
+    status: Literal["unconfirmed"] = "unconfirmed"
+    safety_notice: str
 
 
 class ReproduceRequest(_Strict):

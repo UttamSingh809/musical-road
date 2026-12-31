@@ -111,6 +111,8 @@ function parseGrooveEvents(csv: string, speedKmh: number): Array<{
 
 interface Stage3Props {
   runId: string | null;
+  speedKmh: number;
+  onSpeedChange: (speedKmh: number) => void;
   confirmed: ConfirmResponse | null;
   melody: CandidateMelody | null;
   compile: CompileResponse | null;
@@ -129,6 +131,8 @@ interface Stage3Props {
 
 export function Stage3({
   runId,
+  speedKmh,
+  onSpeedChange,
   confirmed,
   melody,
   compile,
@@ -137,10 +141,10 @@ export function Stage3({
   failure,
   onCompile,
 }: Stage3Props) {
-  const [speedKmh, setSpeedKmh] = useState(60);
   const [widthMm, setWidthMm] = useState(24);
   const [depthMm, setDepthMm] = useState(4);
   const [preserveRests, setPreserveRests] = useState(false);
+  const [speedDriftPercent, setSpeedDriftPercent] = useState(100);
   const [clientError, setClientError] = useState<string | null>(null);
   const [compiledPlayback, setCompiledPlayback] = useState<PreviewStopHandle | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -236,6 +240,7 @@ export function Stage3({
       return;
     }
     const result = await playMelodyEvents(grooveEvents, {
+      playbackRate: speedDriftPercent / 100,
       onPlaybackEnd: () => setCompiledPlayback(null),
     });
     if (result.handle === undefined) {
@@ -287,7 +292,7 @@ export function Stage3({
                     max={60}
                     step={0.1}
                     value={speedKmh}
-                    onChange={(event) => setSpeedKmh(Number(event.currentTarget.value))}
+                    onChange={(event) => onSpeedChange(Number(event.currentTarget.value))}
                   />
                   <span className="field-hint">{(speedKmh / 3.6).toFixed(3)} m/s</span>
                 </label>
@@ -393,6 +398,21 @@ export function Stage3({
                   )}
 
                   <div className="preview-playback">
+                    <label className="field">
+                      <span className="field-label">Playback speed drift (%)</span>
+                      <input
+                        type="range"
+                        min={80}
+                        max={120}
+                        step={1}
+                        value={speedDriftPercent}
+                        onChange={(event) => setSpeedDriftPercent(Number(event.currentTarget.value))}
+                        aria-label="Playback speed drift (%)"
+                      />
+                      <span className="field-hint">
+                        {speedDriftPercent}% ({(compile.speed_kmh * speedDriftPercent / 100).toFixed(1)} km/h preview)
+                      </span>
+                    </label>
                     <button
                       type="button"
                       className="secondary"

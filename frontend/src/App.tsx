@@ -63,6 +63,7 @@ export default function App() {
   const [state, setState] = useState<WorkbenchState>(EMPTY_STATE);
   const [mode, setMode] = useState<"audio" | "manual">("audio");
   const [manualMelody, setManualMelody] = useState<CandidateMelody | null>(null);
+  const [speedKmh, setSpeedKmh] = useState(60);
   const [failure, setFailure] = useState<{ stage: Stage; failure: ApiFailure } | null>(null);
   const [busy, setBusy] = useState<Stage | null>(null);
 
@@ -126,6 +127,29 @@ export default function App() {
       setState((current) => ({ ...current, confirmed: result }));
     } catch (error) {
       setFailure({ stage: 2, failure: failureFrom(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleTranspose = async (semitones: number) => {
+    if (state.runId === null) return;
+    setBusy(1);
+    setFailure(null);
+    try {
+      const result = await api.transpose({ run_id: state.runId, semitones });
+      setState((current) => ({
+        ...current,
+        runId: result.run_id,
+        candidate: result.candidate_melody,
+        confirmed: null,
+        compile: null,
+        svg: null,
+        reproduce: null,
+        dxf: null,
+      }));
+    } catch (error) {
+      setFailure({ stage: 1, failure: failureFrom(error) });
     } finally {
       setBusy(null);
     }
@@ -208,6 +232,7 @@ export default function App() {
     setBusy(null);
     setState(EMPTY_STATE);
     setManualMelody(null);
+    setSpeedKmh(60);
   };
 
   const switchMode = (nextMode: "audio" | "manual") => {
@@ -290,11 +315,14 @@ export default function App() {
         {mode === "audio" ? (
           <>
             <Stage1
+              runId={state.runId}
               candidate={state.candidate}
               inspection={state.inspection}
+              speedKmh={speedKmh}
               busy={busy === 1}
               failure={stageFailure(1)}
               onTranscribe={handleTranscribe}
+              onTranspose={handleTranspose}
             />
             <Stage2
               runId={state.runId}
@@ -318,12 +346,18 @@ export default function App() {
               </div>
             </header>
             <div className="stage-body">
-              <ManualMelody melody={manualMelody} onChange={setManualMelody} />
+              <ManualMelody
+                melody={manualMelody}
+                speedKmh={speedKmh}
+                onChange={setManualMelody}
+              />
             </div>
           </section>
         )}
         <Stage3
           runId={state.runId}
+          speedKmh={speedKmh}
+          onSpeedChange={setSpeedKmh}
           confirmed={state.confirmed}
           melody={mode === "manual" ? manualMelody : state.candidate}
           compile={state.compile}

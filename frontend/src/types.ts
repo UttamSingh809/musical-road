@@ -60,6 +60,32 @@ export interface ConfirmResponse {
   status: "confirmed";
 }
 
+export interface AdvisorNote {
+  event_id: string;
+  pitch_hz: number;
+  repetition_distance_mm: number;
+  status: "violation" | "warning" | "ok";
+}
+
+export interface AdvisorResponse {
+  speed_kmh: number;
+  feasible: boolean;
+  notes: AdvisorNote[];
+  max_pitch_hz: number;
+  min_repetition_distance_mm: number;
+  speed_violation: string | null;
+  suggested_semitone_shift: number | null;
+  suggested_speed_kmh: number | null;
+  safety_notice: string;
+}
+
+export interface TransposeResponse {
+  run_id: string;
+  candidate_melody: CandidateMelody;
+  status: "unconfirmed";
+  safety_notice: string;
+}
+
 export interface CompileResponse {
   run_id: string;
   project_hash: string;

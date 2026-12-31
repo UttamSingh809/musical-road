@@ -5,12 +5,15 @@ import { playMelodyEvents, type PreviewStopHandle } from "../lib/audioPreview";
 import type { ApiFailure, CandidateMelody, Inspection } from "../types";
 import { formatBytes, formatConfidence, formatSeconds, truncateHash } from "../utils";
 import { Badge, EmptyState, Metric, Notice, Stage } from "../ui";
+import { FeasibilityAdvisor } from "./FeasibilityAdvisor";
 
 const ACCEPT = ".wav,.flac,.ogg,.oga,.mp3,.m4a,.aif,.aiff";
 
 interface Stage1Props {
+  runId: string | null;
   candidate: CandidateMelody | null;
   inspection: Inspection | null;
+  speedKmh: number;
   busy: boolean;
   failure: ApiFailure | null;
   onTranscribe: (input: {
@@ -19,9 +22,19 @@ interface Stage1Props {
     hop_length: number;
     min_note_duration_s: number;
   }) => Promise<void>;
+  onTranspose: (semitones: number) => Promise<void>;
 }
 
-export function Stage1({ candidate, inspection, busy, failure, onTranscribe }: Stage1Props) {
+export function Stage1({
+  runId,
+  candidate,
+  inspection,
+  speedKmh,
+  busy,
+  failure,
+  onTranscribe,
+  onTranspose,
+}: Stage1Props) {
   const [file, setFile] = useState<File | null>(null);
   const [estimator, setEstimator] = useState("pyin");
   const [hopLength, setHopLength] = useState(512);
@@ -165,7 +178,14 @@ export function Stage1({ candidate, inspection, busy, failure, onTranscribe }: S
 
         <div className="stack">
           {candidate !== null && inspection !== null ? (
-            <CandidatePanel candidate={candidate} inspection={inspection} />
+            <CandidatePanel
+              candidate={candidate}
+              inspection={inspection}
+              runId={runId}
+              speedKmh={speedKmh}
+              transposeBusy={busy}
+              onTranspose={onTranspose}
+            />
           ) : (
             <EmptyState title="No candidate yet">
               <p>
@@ -183,9 +203,17 @@ export function Stage1({ candidate, inspection, busy, failure, onTranscribe }: S
 function CandidatePanel({
   candidate,
   inspection,
+  runId,
+  speedKmh,
+  transposeBusy,
+  onTranspose,
 }: {
   candidate: CandidateMelody;
   inspection: Inspection;
+  runId: string | null;
+  speedKmh: number;
+  transposeBusy: boolean;
+  onTranspose: (semitones: number) => Promise<void>;
 }) {
   const events = candidate.events;
   const silenceCount = inspection.silence_ranges_s.length;
@@ -228,6 +256,13 @@ function CandidatePanel({
 
   return (
     <div className="stack">
+      <FeasibilityAdvisor
+        melody={candidate}
+        runId={runId}
+        speedKmh={speedKmh}
+        transposeBusy={transposeBusy}
+        onApplyTranspose={onTranspose}
+      />
       <div className="panel">
         <div className="panel-heading">
           <h3>Inspection</h3>
