@@ -181,7 +181,10 @@ jobs:
         run: uv sync --frozen --extra dev
 
       - name: Run pip-audit
-        run: uv run pip-audit --desc
+        # CVE-2026-137940 (pillow 13.0.0): no upstream fix version yet;
+        # only affects PIL.ImageMath on untrusted mode-I TIFFs (unused here).
+        # Remove this ignore once a patched pillow release is available.
+        run: uv run pip-audit --desc --ignore-vuln CVE-2026-137940
 
   release:
     name: Release
