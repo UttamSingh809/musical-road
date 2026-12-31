@@ -265,7 +265,7 @@ def render_svg(
             dwg.add(groove_tick)
 
     # Render transitions (diagonal hatching)
-    for transition in layout.transitions:
+    for transition_idx, transition in enumerate(layout.transitions):
         start_x = transition.start_chainage_m * chainage_scale
         end_x = transition.end_chainage_m * chainage_scale
         trans_width = end_x - start_x
@@ -283,6 +283,31 @@ def render_svg(
                     opacity=0.5,
                 )
                 dwg.add(hatch)
+
+        if project.design_parameters.preserve_rests and transition_idx + 1 < len(layout.segments):
+            previous = layout.segments[transition_idx]
+            following = layout.segments[transition_idx + 1]
+            if transition.length_m > 2 * max(
+                previous.repetition_distance_m,
+                following.repetition_distance_m,
+            ):
+                rest_line = dwg.line(
+                    start=(start_x, axis_y - 14),
+                    end=(end_x, axis_y - 14),
+                    stroke="#8c969f",
+                    stroke_width=1,
+                    stroke_dasharray="3,3",
+                )
+                dwg.add(rest_line)
+                rest_label = dwg.text(
+                    "REST",
+                    insert=((start_x + end_x) / 2, axis_y - 17),
+                    font_size=7,
+                    font_family="Arial, sans-serif",
+                    fill="#68727c",
+                    text_anchor="middle",
+                )
+                dwg.add(rest_label)
 
     # ===== FOOTER BLOCK =====
     footer_bg = dwg.rect(

@@ -21,6 +21,9 @@
   groove counts per note, and transition zones >= one repetition distance.
   Output hash is stable across runs on the same machine and across
   supported platforms (verified in CI).
+- Optional `road compile --preserve-rests` preserves inter-event gaps of at
+  least 20 ms as additional ungrooved transition length. The default packed
+  mode leaves layout and project artifacts unchanged.
 
 ### Notes
 

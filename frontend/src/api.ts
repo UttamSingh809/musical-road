@@ -75,12 +75,14 @@ export const api = {
         speed_kmh: number;
         width_mm: number;
         depth_mm: number;
+        preserve_rests: boolean;
       }
     | {
         melody: CandidateMelody;
         speed_kmh: number;
         width_mm: number;
         depth_mm: number;
+        preserve_rests: boolean;
       }): Promise<CompileResponse> => postJson<CompileResponse>("/api/compile", payload),
 
   reproduce: (run_id: string): Promise<ReproduceResponse> =>

@@ -6,6 +6,7 @@ is committed to the repository.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -347,6 +348,54 @@ def test_manual_compile_succeeds_and_reproduces(client: TestClient, run_root: Pa
     reproduce = client.post("/api/reproduce", json={"run_id": compiled["run_id"]})
     assert reproduce.status_code == 200, reproduce.text
     assert reproduce.json()["matched"] is True
+
+
+def test_compile_preserves_requested_rests_and_reproduces(
+    client: TestClient, run_root: Path
+) -> None:
+    melody = _manual_melody()
+    melody["events"][1]["start_time_s"] = 0.7
+    melody["events"][2]["start_time_s"] = 1.4
+    base_payload = {
+        "melody": melody,
+        "speed_kmh": 60.0,
+        "width_mm": 24.0,
+        "depth_mm": 4.0,
+    }
+
+    packed_response = client.post("/api/compile", json=base_payload)
+    assert packed_response.status_code == 200, packed_response.text
+    packed = packed_response.json()
+    assert packed["preserve_rests"] is False
+
+    preserved_response = client.post(
+        "/api/compile",
+        json={**base_payload, "preserve_rests": True},
+    )
+    assert preserved_response.status_code == 200, preserved_response.text
+    preserved = preserved_response.json()
+    assert preserved["preserve_rests"] is True
+    assert preserved["total_length_m"] > packed["total_length_m"] + 3.0
+
+    packed_project = json.loads(
+        (run_root / packed["run_id"] / "compiled" / "project.json").read_text(encoding="utf-8")
+    )
+    packed_svg = (run_root / packed["run_id"] / "compiled" / "preview.svg").read_text(
+        encoding="utf-8"
+    )
+    preserved_project_path = run_root / preserved["run_id"] / "compiled" / "project.json"
+    preserved_project = json.loads(preserved_project_path.read_text(encoding="utf-8"))
+    preserved_svg = (run_root / preserved["run_id"] / "compiled" / "preview.svg").read_text(
+        encoding="utf-8"
+    )
+    assert "preserve_rests" not in packed_project["design_parameters"]
+    assert preserved_project["design_parameters"]["preserve_rests"] is True
+    assert "REST" not in packed_svg
+    assert "REST" in preserved_svg
+
+    reproduce_response = client.post("/api/reproduce", json={"run_id": preserved["run_id"]})
+    assert reproduce_response.status_code == 200, reproduce_response.text
+    assert reproduce_response.json()["matched"] is True
 
 
 def test_manual_compile_rejects_transcribed_payload(

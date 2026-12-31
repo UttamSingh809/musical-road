@@ -30,6 +30,15 @@ The `ProjectFile` is the single source of truth for a complete compilation. It i
 }
 ```
 
+## Preserved Rests
+
+The current project schema records the optional `design_parameters.preserve_rests`
+flag when it is enabled. A value of `true` means inter-note gaps of at least
+20 ms were represented as additional ungrooved transition length. Packed-mode
+projects omit the default-false field so existing project hashes and serialized
+artifacts remain unchanged; projects created before this option also load as
+packed mode.
+
 ## Melody Schema
 
 ```json

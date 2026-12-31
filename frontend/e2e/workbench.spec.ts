@@ -133,3 +133,45 @@ test("manual melody mode compiles and reproduces", async ({ page }) => {
   await page.getByRole("button", { name: "Verify Reproducibility" }).click();
   await expect(page.getByText("MATCHED", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 });
+
+test("manual melody rest preservation extends the layout and remains playable", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Manual Melody" }).click();
+  await page.getByRole("button", { name: "Load G4-A4-B4-C5 Test Scale" }).click();
+  for (const [index, startTime] of [0, 0.6, 1.2, 1.8].entries()) {
+    await page.getByLabel(`Start seconds row ${index + 1}`).fill(String(startTime));
+  }
+
+  const compileResponseMatches = (url: string, method: string) =>
+    url.endsWith("/api/compile") && method === "POST";
+  const packedResponsePromise = page.waitForResponse((response) =>
+    compileResponseMatches(response.url(), response.request().method()),
+  );
+  await page.getByRole("button", { name: "Compile Proposal" }).click();
+  const packedResponse = await packedResponsePromise;
+  expect(packedResponse.ok()).toBe(true);
+  const packed = (await packedResponse.json()) as { total_length_m: number };
+
+  await page.getByLabel("Preserve musical rests (ungrooved gaps)").check();
+  const preservedResponsePromise = page.waitForResponse((response) =>
+    compileResponseMatches(response.url(), response.request().method()),
+  );
+  await page.getByRole("button", { name: "Compile Proposal" }).click();
+  const preservedResponse = await preservedResponsePromise;
+  expect(preservedResponse.ok()).toBe(true);
+  const preserved = (await preservedResponse.json()) as { total_length_m: number };
+
+  expect(preserved.total_length_m - packed.total_length_m).toBeGreaterThan(4);
+  await expect(page.getByText("Preserved", { exact: true })).toBeVisible();
+  await expect(page.getByText("No groove pitches are available for playback.")).toHaveCount(0);
+  const playCompiled = page.getByRole("button", { name: "Play Compiled Pitches" });
+  await expect(playCompiled).toBeEnabled();
+  await playCompiled.click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play Compiled Pitches" })).toBeEnabled({
+    timeout: 10_000,
+  });
+
+  await page.getByRole("button", { name: "Verify Reproducibility" }).click();
+  await expect(page.getByText("MATCHED", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+});

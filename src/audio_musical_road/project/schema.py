@@ -72,6 +72,7 @@ class DesignParametersRecord(BaseModel):
     min_note_duration_s: float
     tight_tolerance_margin_m: float
     large_interval_semitones: int
+    preserve_rests: bool = False
 
 
 class CalibrationRecord(BaseModel):
@@ -163,6 +164,8 @@ class ProjectFile(BaseModel):
 def save_project(project: ProjectFile, path: Path, indent: int = 2) -> None:
     """Save a ProjectFile to JSON."""
     data = project.model_dump(mode="json")
+    if "preserve_rests" not in project.design_parameters.model_fields_set:
+        data["design_parameters"].pop("preserve_rests", None)
     path.write_text(json.dumps(data, indent=indent), encoding="utf-8")
 
 

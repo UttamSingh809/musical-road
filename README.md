@@ -23,6 +23,7 @@ road compile melody.csv \
     --depth-mm 20 \
     --out output \
     --project-out project       # Compile to layout
+# Add --preserve-rests to retain inter-note gaps of at least 20 ms.
 road export project/project.json --out svg  # Export SVG
 road validation sensitivity project/project.json
 road validation uncertainty project/project.json
@@ -82,7 +83,7 @@ A calibration factor `k` (default 1.0) scales predicted frequencies: `f_predicte
 | `road version` | Print version and safety banner |
 | `road doctor` | Environment health checks |
 | `road melody validate` | Validate melody file |
-| `road compile` | Compile melody to layout |
+| `road compile` | Compile melody to layout; `--preserve-rests` retains inter-note gaps of at least 20 ms |
 | `road optimize` | Optimize melody to satisfy constraints |
 | `road export` | Export layout.svg from a project.json |
 | `road export --format dxf --acknowledgment <path>` | Export DXF proposal-only (see docs/dxf-export.md) |

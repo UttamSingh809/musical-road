@@ -328,6 +328,7 @@ def create_app() -> FastAPI:
             speed_kmh=request.speed_kmh,
             width_mm=request.width_mm,
             depth_mm=request.depth_mm,
+            preserve_rests=request.preserve_rests,
         )
         logger.info(
             "compiled run %s project %s with %d events",
@@ -347,6 +348,7 @@ def create_app() -> FastAPI:
             safety_notice=get_safety_banner(),
             source_kind=source_kind,
             confirmed=confirmed,
+            preserve_rests=request.preserve_rests,
         )
 
     @api.post("/reproduce", response_model=ReproduceResponse)

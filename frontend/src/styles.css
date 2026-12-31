@@ -559,6 +559,22 @@ code {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.check-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.check-field input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--amber);
+}
+
 .file-line {
   display: flex;
   align-items: baseline;

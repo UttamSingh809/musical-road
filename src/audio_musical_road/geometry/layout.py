@@ -9,6 +9,8 @@ from audio_musical_road.errors import (
 from audio_musical_road.geometry.grooves import Groove, generate_grooves
 from audio_musical_road.melody.schemas import Melody, MusicalEvent
 
+MIN_REST_GAP_S = 0.02
+
 
 @dataclass(frozen=True)
 class Segment:
@@ -81,6 +83,7 @@ def compile_layout(
     groove_width_m: float,
     depth_m: float,
     calibration_factor: float = 1.0,
+    preserve_rests: bool = False,
 ) -> Layout:
     """Compile a melody into a road groove layout.
 
@@ -90,6 +93,8 @@ def compile_layout(
         groove_width_m: Groove width in m (must be positive and finite).
         depth_m: Groove depth in m (must be positive and finite).
         calibration_factor: Dimensionless calibration factor k (default 1.0).
+        preserve_rests: Preserve inter-event gaps of at least 20 ms as additional
+            ungrooved transition length.
 
     Returns:
         Layout containing segments, transitions, and total length.
@@ -164,6 +169,10 @@ def compile_layout(
 
             # Transition length >= max of current and next repetition distance
             transition_length = max(rep_m, next_rep)
+            if preserve_rests:
+                gap_s = next_event.start_time_s - (event.start_time_s + event.duration_s)
+                if gap_s >= MIN_REST_GAP_S:
+                    transition_length = max(transition_length, speed_m_s * gap_s)
             transition_start = cursor
             transition_end = cursor + transition_length
 

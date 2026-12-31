@@ -123,6 +123,7 @@ interface Stage3Props {
     speedKmh: number;
     widthMm: number;
     depthMm: number;
+    preserveRests: boolean;
   }) => Promise<void>;
 }
 
@@ -139,6 +140,7 @@ export function Stage3({
   const [speedKmh, setSpeedKmh] = useState(60);
   const [widthMm, setWidthMm] = useState(24);
   const [depthMm, setDepthMm] = useState(4);
+  const [preserveRests, setPreserveRests] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
   const [compiledPlayback, setCompiledPlayback] = useState<PreviewStopHandle | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -215,6 +217,7 @@ export function Stage3({
       speedKmh,
       widthMm,
       depthMm,
+      preserveRests,
     });
   };
 
@@ -312,6 +315,15 @@ export function Stage3({
                 </label>
               </div>
 
+              <label className="check-field">
+                <input
+                  type="checkbox"
+                  checked={preserveRests}
+                  onChange={(event) => setPreserveRests(event.currentTarget.checked)}
+                />
+                <span>Preserve musical rests (ungrooved gaps)</span>
+              </label>
+
               <button type="submit" className="primary" disabled={busy}>
                 {busy ? (
                   <>
@@ -362,6 +374,10 @@ export function Stage3({
                       label="Speed"
                       value={`${compile.speed_kmh} km/h`}
                       hint={`source: ${compile.source_kind}`}
+                    />
+                    <Metric
+                      label="Rests"
+                      value={compile.preserve_rests ? "Preserved" : "Packed"}
                     />
                     <Metric label="Confirmed" value={compile.confirmed ? "Yes" : "No"} />
                   </div>

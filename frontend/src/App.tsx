@@ -29,6 +29,7 @@ type CompileInput = {
   speedKmh: number;
   widthMm: number;
   depthMm: number;
+  preserveRests: boolean;
 };
 
 type ExportInput = {
@@ -140,12 +141,14 @@ export default function App() {
             speed_kmh: input.speedKmh,
             width_mm: input.widthMm,
             depth_mm: input.depthMm,
+            preserve_rests: input.preserveRests,
           })
         : await api.compile({
             run_id: input.runId as string,
             speed_kmh: input.speedKmh,
             width_mm: input.widthMm,
             depth_mm: input.depthMm,
+            preserve_rests: input.preserveRests,
           });
       let svg: string | null = null;
       try {

@@ -58,6 +58,14 @@ def _compute_melody_hash_from_file(melody_path: Path) -> str:
     return sha256_of_json(ordered_data)
 
 
+def _design_parameters_payload(project: ProjectFile) -> dict[str, Any]:
+    design_parameters = project.design_parameters
+    payload = design_parameters.model_dump(mode="json")
+    if "preserve_rests" not in design_parameters.model_fields_set:
+        payload.pop("preserve_rests", None)
+    return payload
+
+
 def _rebuild_project_dict(
     project: ProjectFile, layout_hash: str, created_utc: str
 ) -> dict[str, Any]:
@@ -68,7 +76,7 @@ def _rebuild_project_dict(
         "schema_version": project.schema_version,
         "software_version": project.software_version,
         "source": project.source.model_dump(mode="json"),
-        "design_parameters": project.design_parameters.model_dump(mode="json"),
+        "design_parameters": _design_parameters_payload(project),
         "calibration": project.calibration.model_dump(mode="json"),
         "constraints": project.constraints.model_dump(mode="json"),
         "transformations": project.transformations.model_dump(mode="json"),
@@ -84,7 +92,7 @@ def _rebuild_project_dict(
         "software_version": project.software_version,
         "project_hash": expected_hash,
         "source": project.source.model_dump(mode="json"),
-        "design_parameters": project.design_parameters.model_dump(mode="json"),
+        "design_parameters": _design_parameters_payload(project),
         "calibration": project.calibration.model_dump(mode="json"),
         "constraints": project.constraints.model_dump(mode="json"),
         "transformations": project.transformations.model_dump(mode="json"),
@@ -214,6 +222,7 @@ def reproduce(
             groove_width_m=design_params.groove_width_m,
             depth_m=design_params.groove_depth_m,
             calibration_factor=calibration.factor,
+            preserve_rests=project.design_parameters.preserve_rests,
         )
     except Exception as e:
         return ReproduceResult(

@@ -619,6 +619,11 @@ def compile_cmd(
         "--require-confirmation",
         help="Require a confirmation record for transcribed melodies",
     ),
+    preserve_rests: bool = typer.Option(
+        False,
+        "--preserve-rests",
+        help="Preserve inter-note silent gaps (>= 20 ms) as ungrooved road stretches.",
+    ),
     project_out: str | None = typer.Option(
         None, "--project-out", help="Output directory for project.json and associated files"
     ),
@@ -712,6 +717,7 @@ def compile_cmd(
         groove_width_m=groove_width_m,
         depth_m=depth_m,
         calibration_factor=calibration_factor,
+        preserve_rests=preserve_rests,
     )
 
     # Run constraint checker
@@ -793,6 +799,7 @@ def compile_cmd(
             geometry_path=chainage_path,
             estimator_track=estimator_track,
             output_dir=project_out_dir,
+            preserve_rests=preserve_rests,
         )
 
         # Write project.json

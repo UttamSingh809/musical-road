@@ -297,6 +297,7 @@ def build_compiled_project(
     speed_kmh: float,
     width_mm: float,
     depth_mm: float,
+    preserve_rests: bool = False,
 ) -> tuple[ProjectFile, Layout, CheckerReport]:
     """Build, save, and render a compiled project in ``<run_dir>/compiled``."""
     compiled = run_dir / "compiled"
@@ -321,6 +322,7 @@ def build_compiled_project(
         groove_width_m=width_m,
         depth_m=depth_m,
         calibration_factor=calibration.factor,
+        preserve_rests=preserve_rests,
     )
     report = check_layout(layout, params, melody)
     if not report.passed:
@@ -353,6 +355,7 @@ def build_compiled_project(
         geometry_path=geometry_path,
         estimator_track=track,
         output_dir=compiled,
+        preserve_rests=preserve_rests,
     )
     save_project(project, compiled / "project.json")
     render_svg(layout, project, compiled / "preview.svg", overwrite=True)
@@ -369,7 +372,7 @@ def layout_from_project(project_path: Path) -> Layout:
     else:
         melody = read_melody(project_dir / project.source.source_path)
 
-    design = DesignParameters(**project.design_parameters.model_dump())
+    design = DesignParameters(**project.design_parameters.model_dump(exclude={"preserve_rests"}))
     calibration = CalibrationParameters(
         factor=project.calibration.factor,
         source=project.calibration.source,
@@ -381,6 +384,7 @@ def layout_from_project(project_path: Path) -> Layout:
         groove_width_m=design.groove_width_m,
         depth_m=design.groove_depth_m,
         calibration_factor=calibration.factor,
+        preserve_rests=project.design_parameters.preserve_rests,
     )
 
 

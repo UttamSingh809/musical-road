@@ -75,6 +75,7 @@ def build_project(
     geometry_path: Path,
     estimator_track: PitchTrack | None,
     output_dir: Path,
+    preserve_rests: bool = False,
 ) -> ProjectFile:
     """Assemble a ProjectFile from all pipeline state.
 
@@ -90,6 +91,7 @@ def build_project(
         geometry_path: Path to the chainage.csv file.
         estimator_track: PitchTrack from transcription (None for manual).
         output_dir: Output directory (all paths in ProjectFile are relative to this).
+        preserve_rests: Whether inter-note rests were preserved in the layout.
 
     Returns:
         A complete ProjectFile with all hashes computed.
@@ -179,21 +181,25 @@ def build_project(
         )
 
     # Build design parameters record
-    design_record = DesignParametersRecord(
-        target_speed_m_s=design_parameters.target_speed_m_s,
-        groove_width_m=design_parameters.groove_width_m,
-        groove_depth_m=design_parameters.groove_depth_m,
-        road_length_budget_m=design_parameters.road_length_budget_m,
-        min_repetition_distance_m=design_parameters.min_repetition_distance_m,
-        speed_min_m_s=design_parameters.speed_min_m_s,
-        speed_max_m_s=design_parameters.speed_max_m_s,
-        depth_min_m=design_parameters.depth_min_m,
-        depth_max_m=design_parameters.depth_max_m,
-        width_min_m=design_parameters.width_min_m,
-        min_note_duration_s=design_parameters.min_note_duration_s,
-        tight_tolerance_margin_m=design_parameters.tight_tolerance_margin_m,
-        large_interval_semitones=design_parameters.large_interval_semitones,
-    )
+    design_record_data: dict[str, object] = {
+        "target_speed_m_s": design_parameters.target_speed_m_s,
+        "groove_width_m": design_parameters.groove_width_m,
+        "groove_depth_m": design_parameters.groove_depth_m,
+        "road_length_budget_m": design_parameters.road_length_budget_m,
+        "min_repetition_distance_m": design_parameters.min_repetition_distance_m,
+        "speed_min_m_s": design_parameters.speed_min_m_s,
+        "speed_max_m_s": design_parameters.speed_max_m_s,
+        "depth_min_m": design_parameters.depth_min_m,
+        "depth_max_m": design_parameters.depth_max_m,
+        "width_min_m": design_parameters.width_min_m,
+        "min_note_duration_s": design_parameters.min_note_duration_s,
+        "tight_tolerance_margin_m": design_parameters.tight_tolerance_margin_m,
+        "large_interval_semitones": design_parameters.large_interval_semitones,
+    }
+
+    if preserve_rests:
+        design_record_data["preserve_rests"] = True
+    design_record = DesignParametersRecord.model_validate(design_record_data)
 
     # Build calibration record
     calibration_record = CalibrationRecord(
@@ -236,7 +242,7 @@ def build_project(
         "software_version": audio_musical_road.__version__,
         "project_hash": "",  # placeholder
         "source": source_record.model_dump(mode="json"),
-        "design_parameters": design_record.model_dump(mode="json"),
+        "design_parameters": design_record.model_dump(mode="json", exclude_unset=True),
         "calibration": calibration_record.model_dump(mode="json"),
         "constraints": constraints_record.model_dump(mode="json"),
         "transformations": transformations_record.model_dump(mode="json"),

@@ -72,6 +72,7 @@ export interface CompileResponse {
   safety_notice: string;
   source_kind: "manual" | "transcribed";
   confirmed: boolean;
+  preserve_rests: boolean;
 }
 
 export interface ReproduceResponse {

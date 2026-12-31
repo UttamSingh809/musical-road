@@ -83,6 +83,7 @@ class CompileRequest(_Strict):
     speed_kmh: float = 60.0
     width_mm: float = 24.0
     depth_mm: float = 4.0
+    preserve_rests: bool = False
 
     @model_validator(mode="after")
     def _validate_source_and_parameters(self) -> CompileRequest:
@@ -111,6 +112,7 @@ class CompileResponse(_Strict):
     safety_notice: str
     source_kind: Literal["manual", "transcribed"]
     confirmed: bool
+    preserve_rests: bool
 
 
 class ReproduceRequest(_Strict):
