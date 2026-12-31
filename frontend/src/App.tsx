@@ -6,7 +6,8 @@ import { Stage1 } from "./components/Stage1";
 import { Stage2 } from "./components/Stage2";
 import { Stage3 } from "./components/Stage3";
 import { Stage4 } from "./components/Stage4";
-import type { ApiFailure, Stage, WorkbenchState } from "./types";
+import { ManualMelody } from "./components/ManualMelody";
+import type { ApiFailure, CandidateMelody, Stage, WorkbenchState } from "./types";
 import { ThemeToggle } from "./ui";
 
 type TranscribeInput = {
@@ -23,7 +24,8 @@ type ConfirmInput = {
 };
 
 type CompileInput = {
-  runId: string;
+  runId: string | null;
+  melody: CandidateMelody | null;
   speedKmh: number;
   widthMm: number;
   depthMm: number;
@@ -58,6 +60,8 @@ function failureFrom(error: unknown): ApiFailure {
 
 export default function App() {
   const [state, setState] = useState<WorkbenchState>(EMPTY_STATE);
+  const [mode, setMode] = useState<"audio" | "manual">("audio");
+  const [manualMelody, setManualMelody] = useState<CandidateMelody | null>(null);
   const [failure, setFailure] = useState<{ stage: Stage; failure: ApiFailure } | null>(null);
   const [busy, setBusy] = useState<Stage | null>(null);
 
@@ -130,12 +134,19 @@ export default function App() {
     setBusy(3);
     setFailure(null);
     try {
-      const result = await api.compile({
-        run_id: input.runId,
-        speed_kmh: input.speedKmh,
-        width_mm: input.widthMm,
-        depth_mm: input.depthMm,
-      });
+      const result = input.melody !== null
+        ? await api.compile({
+            melody: input.melody,
+            speed_kmh: input.speedKmh,
+            width_mm: input.widthMm,
+            depth_mm: input.depthMm,
+          })
+        : await api.compile({
+            run_id: input.runId as string,
+            speed_kmh: input.speedKmh,
+            width_mm: input.widthMm,
+            depth_mm: input.depthMm,
+          });
       let svg: string | null = null;
       try {
         svg = await fetchSvg(result.run_id);
@@ -143,7 +154,7 @@ export default function App() {
         svg = null;
       }
       clearAfter(3);
-      setState((current) => ({ ...current, compile: result, svg }));
+      setState((current) => ({ ...current, runId: result.run_id, compile: result, svg }));
     } catch (error) {
       setFailure({ stage: 3, failure: failureFrom(error) });
     } finally {
@@ -190,6 +201,15 @@ export default function App() {
   };
 
   const handleReset = () => {
+    setFailure(null);
+    setBusy(null);
+    setState(EMPTY_STATE);
+    setManualMelody(null);
+  };
+
+  const switchMode = (nextMode: "audio" | "manual") => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
     setFailure(null);
     setBusy(null);
     setState(EMPTY_STATE);
@@ -243,24 +263,66 @@ export default function App() {
       </header>
 
       <main className="workbench">
-        <Stage1
-          candidate={state.candidate}
-          inspection={state.inspection}
-          busy={busy === 1}
-          failure={stageFailure(1)}
-          onTranscribe={handleTranscribe}
-        />
-        <Stage2
-          runId={state.runId}
-          candidate={state.candidate}
-          confirmed={state.confirmed}
-          busy={busy === 2}
-          failure={stageFailure(2)}
-          onConfirm={handleConfirm}
-        />
+        <div className="mode-switch" role="tablist" aria-label="Melody input mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "audio"}
+            className={mode === "audio" ? "mode-button mode-active" : "mode-button"}
+            onClick={() => switchMode("audio")}
+          >
+            Audio Transcription
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "manual"}
+            className={mode === "manual" ? "mode-button mode-active" : "mode-button"}
+            onClick={() => switchMode("manual")}
+          >
+            Manual Melody
+          </button>
+        </div>
+
+        {mode === "audio" ? (
+          <>
+            <Stage1
+              candidate={state.candidate}
+              inspection={state.inspection}
+              busy={busy === 1}
+              failure={stageFailure(1)}
+              onTranscribe={handleTranscribe}
+            />
+            <Stage2
+              runId={state.runId}
+              candidate={state.candidate}
+              confirmed={state.confirmed}
+              busy={busy === 2}
+              failure={stageFailure(2)}
+              onConfirm={handleConfirm}
+            />
+          </>
+        ) : (
+          <section className="stage" aria-labelledby="manual-melody-title">
+            <header className="stage-header">
+              <span className="stage-number" aria-hidden="true">01</span>
+              <div className="stage-heading">
+                <h2 id="manual-melody-title">Manual Melody Input</h2>
+                <p>Define a melody directly. Manual source data does not require a transcription confirmation gate.</p>
+              </div>
+              <div className="stage-badge">
+                <span className="badge badge-muted">{manualMelody ? "MANUAL MELODY READY" : "AWAITING NOTES"}</span>
+              </div>
+            </header>
+            <div className="stage-body">
+              <ManualMelody melody={manualMelody} onChange={setManualMelody} />
+            </div>
+          </section>
+        )}
         <Stage3
           runId={state.runId}
           confirmed={state.confirmed}
+          melody={mode === "manual" ? manualMelody : state.candidate}
           compile={state.compile}
           svg={state.svg}
           busy={busy === 3}

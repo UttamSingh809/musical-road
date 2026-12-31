@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  CandidateMelody,
   CompileResponse,
   ConfirmResponse,
   DxfExportResponse,
@@ -68,12 +69,19 @@ export const api = {
   }): Promise<ConfirmResponse> =>
     postJson<ConfirmResponse>("/api/melody/confirm", payload),
 
-  compile: (payload: {
-    run_id: string;
-    speed_kmh: number;
-    width_mm: number;
-    depth_mm: number;
-  }): Promise<CompileResponse> => postJson<CompileResponse>("/api/compile", payload),
+  compile: (payload:
+    | {
+        run_id: string;
+        speed_kmh: number;
+        width_mm: number;
+        depth_mm: number;
+      }
+    | {
+        melody: CandidateMelody;
+        speed_kmh: number;
+        width_mm: number;
+        depth_mm: number;
+      }): Promise<CompileResponse> => postJson<CompileResponse>("/api/compile", payload),
 
   reproduce: (run_id: string): Promise<ReproduceResponse> =>
     postJson<ReproduceResponse>("/api/reproduce", { run_id }),

@@ -4,10 +4,11 @@ import {
   FileSpreadsheet,
   ScanSearch,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { artifactUrl } from "../api";
-import type { ApiFailure, CompileResponse, ConfirmResponse } from "../types";
+import { playMelodyEvents, type PreviewStopHandle } from "../lib/audioPreview";
+import type { ApiFailure, CandidateMelody, CompileResponse, ConfirmResponse } from "../types";
 import { formatMetres, truncateHash } from "../utils";
 import {
   Badge,
@@ -22,12 +23,14 @@ import { PreviewSvg } from "./PreviewSvg";
 interface Stage3Props {
   runId: string | null;
   confirmed: ConfirmResponse | null;
+  melody: CandidateMelody | null;
   compile: CompileResponse | null;
   svg: string | null;
   busy: boolean;
   failure: ApiFailure | null;
   onCompile: (input: {
-    runId: string;
+    runId: string | null;
+    melody: CandidateMelody | null;
     speedKmh: number;
     widthMm: number;
     depthMm: number;
@@ -37,6 +40,7 @@ interface Stage3Props {
 export function Stage3({
   runId,
   confirmed,
+  melody,
   compile,
   svg,
   busy,
@@ -47,12 +51,87 @@ export function Stage3({
   const [widthMm, setWidthMm] = useState(24);
   const [depthMm, setDepthMm] = useState(4);
   const [clientError, setClientError] = useState<string | null>(null);
+  const [compiledPlayback, setCompiledPlayback] = useState<PreviewStopHandle | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [grooveEvents, setGrooveEvents] = useState<Array<{
+    pitch_hz: number;
+    start_time_s: number;
+    duration_s: number;
+  }> | null>(null);
 
-  const locked = confirmed === null || runId === null;
+  const locked = melody?.source === "manual"
+    ? melody.events.length === 0
+    : confirmed === null || runId === null;
+
+  useEffect(() => {
+    return () => compiledPlayback?.stop();
+  }, [compiledPlayback]);
+
+  useEffect(() => {
+    compiledPlayback?.stop();
+    setCompiledPlayback(null);
+    setGrooveEvents(null);
+    setPlaybackError(null);
+    if (compile === null) return;
+    const currentRunId = runId ?? compile.run_id;
+    void fetch(artifactUrl(currentRunId, "grooves.csv"))
+      .then(async (response) => {
+        if (!response.ok) throw new Error("grooves.csv could not be loaded");
+        return response.text();
+      })
+      .then((text) => {
+        const lines = text.trim().split(/\r?\n/);
+        if (lines.length < 2) {
+          setGrooveEvents([]);
+          return;
+        }
+        const headers = lines[0].split(",").map((header) => header.trim());
+        const pitchIndex = headers.indexOf("predicted_frequency_hz");
+        const noteIndex = headers.indexOf("note_id");
+        if (pitchIndex < 0 || noteIndex < 0) {
+          setGrooveEvents([]);
+          return;
+        }
+        const seen = new Set<string>();
+        const grouped: Array<{ pitch_hz: number; noteId: string }> = [];
+        lines.slice(1).forEach((line) => {
+          const columns = line.split(",");
+          const noteId = columns[noteIndex]?.trim() ?? "";
+          const pitch = Number(columns[pitchIndex]);
+          if (!seen.has(noteId) && Number.isFinite(pitch) && pitch > 0) {
+            seen.add(noteId);
+            grouped.push({ pitch_hz: pitch, noteId });
+          }
+        });
+        const events = grouped.map((group, index) => {
+          const sourceEvent = melody?.events.find((event) => event.id === group.noteId);
+          const previousDuration = melody?.events
+            .slice(0, index)
+            .reduce((sum, event) => sum + event.duration_s, 0);
+          return {
+            pitch_hz: group.pitch_hz,
+            start_time_s: sourceEvent?.start_time_s ?? previousDuration ?? index * 0.5,
+            duration_s: sourceEvent?.duration_s ?? 0.5,
+          };
+        });
+        setGrooveEvents(events);
+      })
+      .catch((error: unknown) => {
+        setPlaybackError(error instanceof Error ? error.message : "Could not load compiled pitches.");
+      });
+  }, [compile?.run_id, runId, melody]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (locked || runId === null) {
+    if (locked) {
+      setClientError(
+        melody?.source === "manual"
+          ? "Add at least one manual event before compiling."
+          : "Confirm the candidate in Stage 2 before compiling.",
+      );
+      return;
+    }
+    if (melody?.source !== "manual" && runId === null) {
       setClientError("Confirm the candidate in Stage 2 before compiling.");
       return;
     }
@@ -61,11 +140,42 @@ export function Stage3({
       return;
     }
     setClientError(null);
-    void onCompile({ runId, speedKmh, widthMm, depthMm });
+    void onCompile({
+      runId,
+      melody: melody?.source === "manual" ? melody : null,
+      speedKmh,
+      widthMm,
+      depthMm,
+    });
+  };
+
+  const handleCompiledPlayback = async () => {
+    if (compiledPlayback !== null) {
+      compiledPlayback.stop();
+      setCompiledPlayback(null);
+      return;
+    }
+    if (grooveEvents === null) {
+      setPlaybackError("Compiled groove pitches are still loading.");
+      return;
+    }
+    if (grooveEvents.length === 0) {
+      setPlaybackError("No groove pitches are available for playback.");
+      return;
+    }
+    const result = await playMelodyEvents(grooveEvents);
+    if (result.handle === undefined) {
+      setPlaybackError(result.error);
+      return;
+    }
+    setPlaybackError(null);
+    setCompiledPlayback(result.handle);
   };
 
   const stageBadge = compile !== null ? (
     <Badge tone="amber">PROPOSAL COMPILED</Badge>
+  ) : melody?.source === "manual" && melody.events.length > 0 ? (
+    <Badge tone="muted">READY TO COMPILE</Badge>
   ) : confirmed !== null ? (
     <Badge tone="muted">READY TO COMPILE</Badge>
   ) : (
@@ -81,8 +191,9 @@ export function Stage3({
     >
       {locked ? (
         <LockedPanel>
-          Confirm the candidate in Stage 2. Compile is blocked for transcribed melodies
-          without a valid ConfirmationRecord.
+          {melody?.source === "manual"
+            ? "Add at least one manual event to enable compilation."
+            : "Confirm the candidate in Stage 2. Compile is blocked for transcribed melodies without a valid ConfirmationRecord."}
         </LockedPanel>
       ) : (
         <div className="grid grid-compile">
@@ -98,7 +209,7 @@ export function Stage3({
                   <span className="field-label">Speed (km/h)</span>
                   <input
                     type="number"
-                    min={0.1}
+                    min={0}
                     max={60}
                     step={0.1}
                     value={speedKmh}
@@ -193,6 +304,21 @@ export function Stage3({
                       </ul>
                     </Notice>
                   )}
+
+                  <div className="preview-playback">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => void handleCompiledPlayback()}
+                    >
+                      {compiledPlayback !== null ? "Stop" : "Play Compiled Pitches"}
+                    </button>
+                    {playbackError !== null && (
+                      <Notice tone="warning" title="Audio preview unavailable">
+                        <p>{playbackError}</p>
+                      </Notice>
+                    )}
+                  </div>
 
                   <div className="download-row">
                     <a

@@ -221,6 +221,47 @@ def main() -> None:
     pass
 
 
+@app.command(name="serve")
+def serve_cmd(
+    host: str = typer.Option(
+        "127.0.0.1",
+        "--host",
+        help="Bind address for the local workbench API.",
+    ),
+    port: int = typer.Option(
+        8000,
+        "--port",
+        min=1,
+        max=65535,
+        help="Port for the local workbench API.",
+    ),
+    reload: bool = typer.Option(
+        False,
+        "--reload",
+        help="Enable auto-reload for local development.",
+    ),
+) -> None:
+    """Run the local FastAPI workbench server (requires --extra web)."""
+    try:
+        import uvicorn
+    except ImportError:
+        typer.echo(
+            "ERROR  Optional 'web' dependencies are not installed. Run: uv sync --extra web",
+            err=True,
+        )
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        f"Starting Audio-to-Musical-Road API at http://{host}:{port} "
+        "(theoretical proposals only — not construction specifications)"
+    )
+    uvicorn.run(
+        "audio_musical_road.web.app:app",
+        host=host,
+        port=port,
+        reload=reload,
+    )
+
+
 @_run_command
 @app.command(name="version")
 def version_cmd() -> None:

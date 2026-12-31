@@ -38,6 +38,22 @@ npm run build
 
 Output is written to `frontend/dist/` (gitignored).
 
+## End-to-end tests
+
+From the repository root:
+
+```bash
+uv sync --extra web
+cd frontend
+npx playwright install chromium
+npm run test:e2e
+```
+
+The Playwright configuration starts both the local backend and Vite server:
+
+- backend: `uv run road serve --host 127.0.0.1 --port 8000`
+- frontend: `npm run dev -- --host 127.0.0.1`
+
 ## Safety boundary
 
 Every output is a theoretical proposal — not a construction specification. Requires professional civil, traffic, acoustics, and safety engineering review. No construction authorization or installation guidance is provided.

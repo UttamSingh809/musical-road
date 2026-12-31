@@ -360,6 +360,14 @@ def test_manual_compile_rejects_transcribed_payload(
     assert "confirmation pair" in response.json()["detail"]
 
 
+def test_compile_requires_run_id_or_manual_melody(client: TestClient) -> None:
+    response = client.post(
+        "/api/compile",
+        json={"speed_kmh": 60.0, "width_mm": 24.0, "depth_mm": 4.0},
+    )
+    assert response.status_code == 422
+
+
 def test_confirm_rejects_empty_confirmer(client: TestClient, tmp_path: Path) -> None:
     audio = _write_tone(tmp_path / "tone.wav")
     run_id = str(_transcribe(client, audio)["run_id"])

@@ -295,6 +295,83 @@ code {
   align-content: start;
 }
 
+.mode-switch {
+  display: inline-flex;
+  width: fit-content;
+  padding: 3px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.mode-button {
+  border: 0;
+  border-radius: 3px;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mode-button.mode-active {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.compact-button {
+  width: auto;
+  padding: 6px 9px;
+  font-size: 11.5px;
+}
+
+.native-audio {
+  width: 100%;
+  height: 38px;
+  margin-top: 8px;
+}
+
+.preview-playback {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.preview-playback .secondary {
+  width: fit-content;
+  min-width: 180px;
+}
+
+.candidate-playback {
+  margin-top: 8px;
+}
+
+.active-note-row {
+  background: var(--amber-soft);
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+
+.manual-table input {
+  width: 110px;
+  padding: 6px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-table-wrap {
+  margin-bottom: 10px;
+}
+
+.paste-form {
+  margin-top: 10px;
+}
+
 .stage {
   background: var(--panel);
   border: 1px solid var(--border);

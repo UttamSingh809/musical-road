@@ -1,6 +1,7 @@
 import { FileMusic, Hash } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
+import { playMelodyEvents, type PreviewStopHandle } from "../lib/audioPreview";
 import type { ApiFailure, CandidateMelody, Inspection } from "../types";
 import { formatBytes, formatConfidence, formatSeconds, truncateHash } from "../utils";
 import { Badge, EmptyState, Metric, Notice, Stage } from "../ui";
@@ -26,6 +27,17 @@ export function Stage1({ candidate, inspection, busy, failure, onTranscribe }: S
   const [hopLength, setHopLength] = useState(512);
   const [minNoteDuration, setMinNoteDuration] = useState(0.08);
   const [clientError, setClientError] = useState<string | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (file === null) {
+      setAudioUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setAudioUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -79,10 +91,15 @@ export function Stage1({ candidate, inspection, busy, failure, onTranscribe }: S
             </label>
 
             {file !== null && (
-              <div className="file-line">
-                <span className="file-name">{file.name}</span>
-                <span className="mono muted">{formatBytes(file.size)}</span>
-              </div>
+              <>
+                <div className="file-line">
+                  <span className="file-name">{file.name}</span>
+                  <span className="mono muted">{formatBytes(file.size)}</span>
+                </div>
+                {audioUrl !== null && (
+                  <audio className="native-audio" controls src={audioUrl} aria-label="Uploaded audio preview" />
+                )}
+              </>
             )}
 
             <div className="field-row field-row-three">
@@ -172,6 +189,39 @@ function CandidatePanel({
 }) {
   const events = candidate.events;
   const silenceCount = inspection.silence_ranges_s.length;
+  const [candidatePlayback, setCandidatePlayback] = useState<PreviewStopHandle | null>(null);
+  const [activeNoteIndex, setActiveNoteIndex] = useState<number | null>(null);
+  const [candidatePlaybackError, setCandidatePlaybackError] = useState<string | null>(null);
+
+  useEffect(() => () => candidatePlayback?.stop(), [candidatePlayback]);
+  useEffect(() => {
+    candidatePlayback?.stop();
+    setCandidatePlayback(null);
+    setActiveNoteIndex(null);
+  }, [candidate.melody_id, candidate.events]);
+
+  const handleCandidatePlayback = async () => {
+    if (candidatePlayback !== null) {
+      candidatePlayback.stop();
+      setCandidatePlayback(null);
+      setActiveNoteIndex(null);
+      return;
+    }
+    const result = await playMelodyEvents(
+      events.map((event) => ({
+        pitch_hz: event.pitch_hz,
+        start_time_s: event.start_time_s,
+        duration_s: event.duration_s,
+      })),
+      { onNoteChange: setActiveNoteIndex },
+    );
+    if (result.handle === undefined) {
+      setCandidatePlaybackError(result.error);
+      return;
+    }
+    setCandidatePlaybackError(null);
+    setCandidatePlayback(result.handle);
+  };
 
   return (
     <div className="stack">
@@ -260,6 +310,18 @@ function CandidatePanel({
           <span className="mono">{candidate.melody_id}</span>. Source:{" "}
           <span className="mono">{candidate.source}</span>.
         </p>
+        {events.length > 0 && (
+          <div className="preview-playback candidate-playback">
+            <button type="button" className="secondary" onClick={() => void handleCandidatePlayback()}>
+              {candidatePlayback !== null ? "Stop" : "Play Candidate Melody"}
+            </button>
+            {candidatePlaybackError !== null && (
+              <Notice tone="warning" title="Audio preview unavailable">
+                <p>{candidatePlaybackError}</p>
+              </Notice>
+            )}
+          </div>
+        )}
         {events.length === 0 ? (
           <EmptyState title="No events">
             <p>The estimator returned no events above the configured thresholds.</p>
@@ -278,7 +340,7 @@ function CandidatePanel({
               </thead>
               <tbody>
                 {events.map((event, index) => (
-                  <tr key={event.id}>
+                  <tr key={event.id} className={activeNoteIndex === index ? "active-note-row" : undefined}>
                     <td className="mono">{index + 1}</td>
                     <td className="mono">{event.start_time_s.toFixed(3)}</td>
                     <td className="mono">{event.duration_s.toFixed(3)}</td>
