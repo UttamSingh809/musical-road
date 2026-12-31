@@ -20,6 +20,95 @@ import {
 } from "../ui";
 import { PreviewSvg } from "./PreviewSvg";
 
+interface GrooveRow {
+  segmentId: string;
+  chainageM: number;
+  repetitionDistanceM: number;
+  pitchHz: number;
+}
+
+interface GrooveSegment {
+  firstChainageM: number;
+  lastChainageM: number;
+  lastRepetitionDistanceM: number;
+  pitchHz: number;
+}
+
+function parseGrooveEvents(csv: string, speedKmh: number): Array<{
+  pitch_hz: number;
+  start_time_s: number;
+  duration_s: number;
+}> {
+  const lines = csv.trim().split(/\r?\n/);
+  if (lines.length < 2) return [];
+
+  const headers = lines[0].split(",").map((header) => header.trim());
+  const columns = {
+    segmentId: headers.indexOf("segment_id"),
+    chainage: headers.indexOf("chainage_m"),
+    repetitionDistance: headers.indexOf("repetition_distance_m"),
+    pitch: headers.indexOf("predicted_frequency_hz"),
+  };
+  if (Object.values(columns).some((index) => index < 0)) {
+    throw new Error("grooves.csv is missing a required pitch or chainage column.");
+  }
+
+  const rows: GrooveRow[] = lines.slice(1).filter((line) => line.trim() !== "").map((line) => {
+    const values = line.split(",");
+    const row: GrooveRow = {
+      segmentId: values[columns.segmentId]?.trim() ?? "",
+      chainageM: Number(values[columns.chainage]),
+      repetitionDistanceM: Number(values[columns.repetitionDistance]),
+      pitchHz: Number(values[columns.pitch]),
+    };
+    if (
+      row.segmentId === "" ||
+      !Number.isFinite(row.chainageM) ||
+      !Number.isFinite(row.repetitionDistanceM) ||
+      !Number.isFinite(row.pitchHz) ||
+      row.pitchHz <= 0
+    ) {
+      throw new Error("grooves.csv contains an invalid segment, pitch, or chainage value.");
+    }
+    return row;
+  });
+
+  const segments = new Map<string, GrooveSegment>();
+  rows.forEach((row) => {
+    const segment = segments.get(row.segmentId);
+    if (segment === undefined) {
+      segments.set(row.segmentId, {
+        firstChainageM: row.chainageM,
+        lastChainageM: row.chainageM,
+        lastRepetitionDistanceM: row.repetitionDistanceM,
+        pitchHz: row.pitchHz,
+      });
+      return;
+    }
+    if (row.chainageM < segment.firstChainageM) {
+      segment.firstChainageM = row.chainageM;
+      segment.pitchHz = row.pitchHz;
+    }
+    if (row.chainageM > segment.lastChainageM) {
+      segment.lastChainageM = row.chainageM;
+      segment.lastRepetitionDistanceM = row.repetitionDistanceM;
+    }
+  });
+
+  const speedMps = speedKmh / 3.6;
+  return [...segments.values()]
+    .sort((left, right) => left.firstChainageM - right.firstChainageM)
+    .map((segment) => ({
+      pitch_hz: segment.pitchHz,
+      start_time_s: segment.firstChainageM / speedMps,
+      duration_s:
+        (segment.lastChainageM +
+          segment.lastRepetitionDistanceM -
+          segment.firstChainageM) /
+        speedMps,
+    }));
+}
+
 interface Stage3Props {
   runId: string | null;
   confirmed: ConfirmResponse | null;
@@ -73,6 +162,7 @@ export function Stage3({
     setGrooveEvents(null);
     setPlaybackError(null);
     if (compile === null) return;
+    let cancelled = false;
     const currentRunId = runId ?? compile.run_id;
     void fetch(artifactUrl(currentRunId, "grooves.csv"))
       .then(async (response) => {
@@ -80,46 +170,25 @@ export function Stage3({
         return response.text();
       })
       .then((text) => {
-        const lines = text.trim().split(/\r?\n/);
-        if (lines.length < 2) {
-          setGrooveEvents([]);
-          return;
-        }
-        const headers = lines[0].split(",").map((header) => header.trim());
-        const pitchIndex = headers.indexOf("predicted_frequency_hz");
-        const noteIndex = headers.indexOf("note_id");
-        if (pitchIndex < 0 || noteIndex < 0) {
-          setGrooveEvents([]);
-          return;
-        }
-        const seen = new Set<string>();
-        const grouped: Array<{ pitch_hz: number; noteId: string }> = [];
-        lines.slice(1).forEach((line) => {
-          const columns = line.split(",");
-          const noteId = columns[noteIndex]?.trim() ?? "";
-          const pitch = Number(columns[pitchIndex]);
-          if (!seen.has(noteId) && Number.isFinite(pitch) && pitch > 0) {
-            seen.add(noteId);
-            grouped.push({ pitch_hz: pitch, noteId });
+        const events = parseGrooveEvents(text, compile.speed_kmh);
+        if (!cancelled) {
+          setGrooveEvents(events);
+          if (events.length === 0) {
+            setPlaybackError("Compiled grooves.csv contains no groove pitches.");
           }
-        });
-        const events = grouped.map((group, index) => {
-          const sourceEvent = melody?.events.find((event) => event.id === group.noteId);
-          const previousDuration = melody?.events
-            .slice(0, index)
-            .reduce((sum, event) => sum + event.duration_s, 0);
-          return {
-            pitch_hz: group.pitch_hz,
-            start_time_s: sourceEvent?.start_time_s ?? previousDuration ?? index * 0.5,
-            duration_s: sourceEvent?.duration_s ?? 0.5,
-          };
-        });
-        setGrooveEvents(events);
+        }
       })
       .catch((error: unknown) => {
-        setPlaybackError(error instanceof Error ? error.message : "Could not load compiled pitches.");
+        if (!cancelled) {
+          setPlaybackError(
+            error instanceof Error ? error.message : "Could not load compiled pitches.",
+          );
+        }
       });
-  }, [compile?.run_id, runId, melody]);
+    return () => {
+      cancelled = true;
+    };
+  }, [compile?.project_hash, compile?.run_id, compile?.speed_kmh, runId]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -163,7 +232,9 @@ export function Stage3({
       setPlaybackError("No groove pitches are available for playback.");
       return;
     }
-    const result = await playMelodyEvents(grooveEvents);
+    const result = await playMelodyEvents(grooveEvents, {
+      onPlaybackEnd: () => setCompiledPlayback(null),
+    });
     if (result.handle === undefined) {
       setPlaybackError(result.error);
       return;
@@ -310,6 +381,10 @@ export function Stage3({
                       type="button"
                       className="secondary"
                       onClick={() => void handleCompiledPlayback()}
+                      disabled={
+                        compiledPlayback === null &&
+                        (grooveEvents === null || grooveEvents.length === 0)
+                      }
                     >
                       {compiledPlayback !== null ? "Stop" : "Play Compiled Pitches"}
                     </button>

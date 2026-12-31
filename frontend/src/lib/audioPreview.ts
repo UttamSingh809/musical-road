@@ -16,6 +16,7 @@ export async function playMelodyEvents(
   events: PreviewEvent[],
   options: {
     onNoteChange?: (index: number | null) => void;
+    onPlaybackEnd?: () => void;
   } = {},
 ): Promise<PreviewResult> {
   if (typeof window === "undefined" || typeof window.AudioContext !== "function") {
@@ -91,6 +92,7 @@ export async function playMelodyEvents(
     timers.push(
       window.setTimeout(() => {
         stop();
+        options.onPlaybackEnd?.();
       }, Math.round((totalDurationS + 0.05) * 1000)),
     );
 

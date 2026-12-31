@@ -213,7 +213,10 @@ function CandidatePanel({
         start_time_s: event.start_time_s,
         duration_s: event.duration_s,
       })),
-      { onNoteChange: setActiveNoteIndex },
+      {
+        onNoteChange: setActiveNoteIndex,
+        onPlaybackEnd: () => setCandidatePlayback(null),
+      },
     );
     if (result.handle === undefined) {
       setCandidatePlaybackError(result.error);

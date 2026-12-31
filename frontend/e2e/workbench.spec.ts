@@ -68,7 +68,13 @@ test("audio transcribe renders candidate and blocks compile before confirmation"
     await expect(page.getByText("UNCONFIRMED CANDIDATE", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Candidate notes", { exact: true })).toBeVisible();
     await expect(page.locator("audio")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Play Candidate Melody" })).toBeVisible();
+    const playCandidate = page.getByRole("button", { name: "Play Candidate Melody" });
+    await expect(playCandidate).toBeVisible();
+    await playCandidate.click();
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Play Candidate Melody" })).toBeVisible({
+      timeout: 10_000,
+    });
     await expect(page.getByText("Confirm the candidate in Stage 2", { exact: false }).first()).toBeVisible();
   } finally {
     if (existsSync(wavPath)) rmSync(wavPath);
@@ -95,7 +101,9 @@ test("confirm compile reproduce and keep DXF blocked without acknowledgment", as
     await expect(page.getByText("Proposal preview", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "project.json" })).toBeVisible();
     await expect(page.getByRole("link", { name: "grooves.csv" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Play Compiled Pitches" })).toBeVisible();
+    const playCompiled = page.getByRole("button", { name: "Play Compiled Pitches" });
+    await expect(playCompiled).toBeEnabled();
+    await expect(page.getByText("No groove pitches are available for playback.")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Verify Reproducibility" }).click();
     await expect(page.getByText("MATCHED", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
@@ -114,6 +122,14 @@ test("manual melody mode compiles and reproduces", async ({ page }) => {
   await page.getByRole("button", { name: "Compile Proposal" }).click();
   await expect(page.getByText("PROPOSAL COMPILED", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Proposal preview", { exact: true })).toBeVisible();
+  await expect(page.getByText("No groove pitches are available for playback.")).toHaveCount(0);
+  const playCompiled = page.getByRole("button", { name: "Play Compiled Pitches" });
+  await expect(playCompiled).toBeEnabled();
+  await playCompiled.click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play Compiled Pitches" })).toBeEnabled({
+    timeout: 10_000,
+  });
   await page.getByRole("button", { name: "Verify Reproducibility" }).click();
   await expect(page.getByText("MATCHED", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 });
