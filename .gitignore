@@ -28,3 +28,7 @@ out/
 # Frontend Playwright
 frontend/test-results/
 frontend/playwright-report/
+
+# Static showcase build dependencies and output
+site/node_modules/
+site/dist/
