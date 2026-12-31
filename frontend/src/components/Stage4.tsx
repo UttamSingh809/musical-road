@@ -96,13 +96,12 @@ export function Stage4({
     <Stage
       number={4}
       title="Reproduce & Proposal DXF Export"
-      subtitle="Verify deterministic reproduction, then bind a reviewer acknowledgment to a PROPOSAL_* DXF."
+      subtitle="Verify reproducible output hashes and export a proposal-only DXF file."
       badge={stageBadge}
     >
       {locked ? (
         <LockedPanel>
-          Compile a proposal in Stage 3. Reproducibility verification and DXF export stay
-          locked until a compiled project exists.
+          Compile a layout in Stage 3 to unlock verification and DXF export.
         </LockedPanel>
       ) : (
         <div className="grid grid-two">
@@ -134,8 +133,8 @@ export function Stage4({
               {reproduce === null ? (
                 <EmptyState title="Not verified yet">
                   <p>
-                    Rebuild the project from its recorded provenance and compare the project
-                    self-hash and every artifact link.
+                    Recreate the layout from its saved project and compare the resulting hashes
+                    with the recorded values.
                   </p>
                 </EmptyState>
               ) : (
@@ -167,7 +166,7 @@ export function Stage4({
               <p>
                 {matched
                   ? "The rebuilt project matches its recorded hash. A proposal DXF may be exported with a reviewer acknowledgment."
-                  : "The export endpoint refuses to run unless reproduce() matches. Resolve any mismatch before attempting a DXF."}
+                : "Export remains disabled until a reproducibility check reports MATCHED."}
               </p>
             </Notice>
           </div>
@@ -227,8 +226,8 @@ export function Stage4({
               {reproduce === null && (
                 <Notice tone="info" title="Verify first">
                   <p>
-                    Run Verify Reproducibility. The backend also refuses to export when the
-                    reproduction does not match.
+                    Run the reproducibility check before exporting. A matching result is required
+                    to continue.
                   </p>
                 </Notice>
               )}
@@ -282,8 +281,8 @@ export function Stage4({
                 </div>
                 <EmptyState title="No proposal DXF yet">
                   <p>
-                    A matching reproduction plus a reviewer acknowledgment produces
-                    proposal.dxf on PROPOSAL_* layers.
+                    A matching result and reviewer acknowledgment are required before a
+                    proposal-only DXF can be created.
                   </p>
                 </EmptyState>
               </div>

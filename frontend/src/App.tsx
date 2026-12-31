@@ -305,7 +305,7 @@ export default function App() {
             </span>
             <div className="brand-text">
               <h1>Audio-to-Musical-Road</h1>
-              <p>M11 local workbench · deterministic pipeline</p>
+              <p>Engineering Workbench · Acoustic Road-Groove Compiler</p>
             </div>
           </div>
           <div className="status-meta">
@@ -427,40 +427,6 @@ export default function App() {
           onExport={handleExport}
         />
 
-        <section className="workbench-notes" aria-label="Implementation notes">
-          <div className="note-item">
-            <span className="note-index">01</span>
-            <div>
-              <h3>Thin transport boundary</h3>
-              <p>
-                The web layer calls existing core functions and returns their outputs or typed
-                errors. It does not implement physics, geometry, segmentation, hashing,
-                constraints, or DXF logic.
-              </p>
-            </div>
-          </div>
-          <div className="note-item">
-            <span className="note-index">02</span>
-            <div>
-              <h3>Ephemeral runs</h3>
-              <p>
-                Uploads and intermediates live under <code>ROAD_WEB_RUN_DIR</code> (default: system
-                temporary storage). No audio is committed and no run directory is written into
-                <code>data/</code> or the repository working tree.
-              </p>
-            </div>
-          </div>
-          <div className="note-item">
-            <span className="note-index">03</span>
-            <div>
-              <h3>Gate integrity</h3>
-              <p>
-                Compilation requires a confirmed pair; DXF export requires a matched reproduction
-                plus a reviewer acknowledgment. No bypass flag or endpoint exists.
-              </p>
-            </div>
-          </div>
-        </section>
       </main>
 
       <footer className="app-footer">
@@ -468,10 +434,7 @@ export default function App() {
           Theoretical proposal — not a construction specification. Requires professional civil,
           traffic, acoustics, and safety engineering review.
         </p>
-        <p className="footer-meta">
-          <ShieldAlert size={14} aria-hidden="true" /> Local-only deterministic pipeline · no audio
-          committed · no bypass endpoints
-        </p>
+        <p className="footer-meta">Local processing · Audio-to-Musical-Road</p>
       </footer>
     </div>
   );

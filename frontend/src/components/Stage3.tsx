@@ -203,13 +203,13 @@ export function Stage3({
     if (locked) {
       setClientError(
         melody?.source === "manual"
-          ? "Add at least one manual event before compiling."
-          : "Confirm the candidate in Stage 2 before compiling.",
+          ? "Add at least one note in Manual Melody before compiling."
+          : "Confirm the melody in Stage 2 (or switch to Manual Melody) before compiling.",
       );
       return;
     }
     if (melody?.source !== "manual" && runId === null) {
-      setClientError("Confirm the candidate in Stage 2 before compiling.");
+      setClientError("Confirm the melody in Stage 2 (or switch to Manual Melody) before compiling.");
       return;
     }
     if (speedKmh <= 0 || widthMm <= 0 || depthMm <= 0) {
@@ -277,14 +277,14 @@ export function Stage3({
     <Stage
       number={3}
       title="Compile & Preview"
-      subtitle="Build the theoretical chainage geometry, render the SVG preview, and expose the project artifacts."
+      subtitle="Set design speed and groove dimensions to generate the theoretical road layout."
       badge={stageBadge}
     >
       {locked ? (
         <LockedPanel>
           {melody?.source === "manual"
-            ? "Add at least one manual event to enable compilation."
-            : "Confirm the candidate in Stage 2. Compile is blocked for transcribed melodies without a valid ConfirmationRecord."}
+            ? "Add at least one note in Manual Melody to unlock compilation."
+            : "Confirm the melody in Stage 2 (or switch to Manual Melody) to unlock compilation."}
         </LockedPanel>
       ) : (
         <div className="grid grid-compile">

@@ -63,13 +63,12 @@ export function Stage2({
     <Stage
       number={2}
       title="Human Confirmation Gate"
-      subtitle="A named reviewer attests to the candidate hash. Compilation stays blocked until this gate passes."
+      subtitle="Review the detected melody and confirm before compiling the road layout."
       badge={stageBadge}
     >
       {locked ? (
         <LockedPanel>
-          Transcribe an audio file in Stage 1 to produce a candidate. This gate is unavailable
-          until then.
+          Transcribe an audio file in Stage 1 to unlock review and confirmation.
         </LockedPanel>
       ) : (
         <div className="grid grid-two">
@@ -81,7 +80,7 @@ export function Stage2({
               </div>
 
               <label className="field">
-                <span className="field-label">Reviewer Name (--as)</span>
+                <span className="field-label">Reviewer name</span>
                 <input
                   type="text"
                   value={confirmer}
@@ -92,7 +91,7 @@ export function Stage2({
               </label>
 
               <label className="field">
-                <span className="field-label">Review Summary (--note)</span>
+                <span className="field-label">Review summary</span>
                 <textarea
                   value={reviewSummary}
                   onChange={(event) => setReviewSummary(event.currentTarget.value)}
@@ -121,16 +120,15 @@ export function Stage2({
               {failure !== null && <InlineFailure failure={failure} />}
 
               <p className="hint">
-                This endpoint records a confirmation for the candidate exactly as transcribed;
-                it does not apply edits. The gate is mandatory for any compiled proposal.
+                Your confirmation records the candidate exactly as transcribed without changing
+                its notes. This review gate is required before compilation.
               </p>
             </form>
 
-            <Notice tone="info" title="Why the gate exists">
+            <Notice tone="info" title="Review requirement">
               <p>
-                Transcription output is never committed to the geometry pipeline without an
-                explicit human confirmation record. The API returns HTTP 400 for an empty
-                confirmer or review summary and HTTP 409 when no candidate exists.
+                Transcribed melodies require a named reviewer and summary before the road layout
+                can be compiled.
               </p>
             </Notice>
           </div>
@@ -151,9 +149,7 @@ export function Stage2({
                 </p>
                 <EmptyState title="No confirmation record yet">
                   <p>
-                    Enter a reviewer name and review summary, then submit the attestation. The
-                    candidate hash and melody hash are written to the run directory only on
-                    success.
+                    Enter a reviewer name and summary to record your review of this candidate.
                   </p>
                 </EmptyState>
               </div>

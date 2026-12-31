@@ -257,7 +257,7 @@ export function ThemeToggle() {
       title={`Switch to ${theme === "dark" ? "Drafting Light" : "Blueprint Dark"}`}
     >
       {theme === "dark" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
-      <span>{theme === "dark" ? "Blueprint Dark" : "Drafting Light"}</span>
+      <span>{theme === "dark" ? "Light" : "Dark"}</span>
     </button>
   );
 }

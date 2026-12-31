@@ -82,7 +82,7 @@ export function Stage1({
     <Stage
       number={1}
       title="Ingest & Transcribe"
-      subtitle="Upload audio and run the registered estimator. The result is an unconfirmed candidate."
+      subtitle="Upload a monophonic audio file to detect notes and inspect the candidate melody."
       badge={stageBadge}
     >
       <div className="grid grid-two">
@@ -164,18 +164,9 @@ export function Stage1({
             {failure !== null && <InlineFailure failure={failure} />}
 
             <p className="hint">
-              Uploads are written only to the ephemeral run directory
-              (<code>ROAD_WEB_RUN_DIR</code>). No audio is committed, and no confirmation or
-              compile artifact is created by this step.
+              Files stay local on your machine and are processed in temporary storage.
             </p>
           </form>
-
-          <Notice tone="info" title="Deterministic boundary">
-            <p>
-              The candidate preserves confidence, voicing, source, and provenance metadata. The
-              estimator does not decide human acceptance; Stage 2 does.
-            </p>
-          </Notice>
         </div>
 
         <div className="stack">
@@ -303,7 +294,7 @@ function CandidatePanel({
             label="Audio file"
             value={inspection.audio_file}
             mono
-            hint="stored in the isolated run directory"
+            hint="stored temporarily on this machine"
           />
           <Metric
             label="Audio SHA-256"

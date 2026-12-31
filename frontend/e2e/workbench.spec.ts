@@ -75,7 +75,12 @@ test("audio transcribe renders candidate and blocks compile before confirmation"
     await expect(page.getByRole("button", { name: "Play Candidate Melody" })).toBeVisible({
       timeout: 10_000,
     });
-    await expect(page.getByText("Confirm the candidate in Stage 2", { exact: false }).first()).toBeVisible();
+    await expect(
+      page.getByText(
+        "Confirm the melody in Stage 2 (or switch to Manual Melody) to unlock compilation.",
+        { exact: false },
+      ).first(),
+    ).toBeVisible();
   } finally {
     if (existsSync(wavPath)) rmSync(wavPath);
   }
@@ -90,8 +95,8 @@ test("confirm compile reproduce and keep DXF blocked without acknowledgment", as
     await page.getByRole("button", { name: "Transcribe Audio" }).click();
     await expect(page.getByText("UNCONFIRMED CANDIDATE", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 
-    await page.getByLabel("Reviewer Name (--as)").fill("E2E Reviewer");
-    await page.getByLabel("Review Summary (--note)").fill("Reviewed the synthetic scale candidate.");
+    await page.getByLabel("Reviewer name").fill("E2E Reviewer");
+    await page.getByLabel("Review summary").fill("Reviewed the synthetic scale candidate.");
     await page.getByRole("button", { name: "Confirm Candidate Melody" }).click();
     await expect(page.getByText("CONFIRMED", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("candidate_hash", { exact: true })).toBeVisible();
@@ -246,8 +251,8 @@ test("transposing a confirmed audio candidate requires a fresh confirmation", as
     const runDisplay = page.locator(".run-id code");
     const originalRunId = await runDisplay.textContent();
 
-    await page.getByLabel("Reviewer Name (--as)").fill("E2E Reviewer");
-    await page.getByLabel("Review Summary (--note)").fill("Reviewed before transposition.");
+    await page.getByLabel("Reviewer name").fill("E2E Reviewer");
+    await page.getByLabel("Review summary").fill("Reviewed before transposition.");
     await page.getByRole("button", { name: "Confirm Candidate Melody" }).click();
     await expect(page.getByText("CONFIRMED", { exact: true }).first()).toBeVisible();
 
@@ -298,8 +303,8 @@ test("theme and progress rail track the confirmed compile and matched gates", as
     await expect(page.getByText("UNCONFIRMED CANDIDATE", { exact: true }).first()).toBeVisible({
       timeout: 30_000,
     });
-    await page.getByLabel("Reviewer Name (--as)").fill("Progress E2E Reviewer");
-    await page.getByLabel("Review Summary (--note)").fill("Reviewed the synthetic scale.");
+    await page.getByLabel("Reviewer name").fill("Progress E2E Reviewer");
+    await page.getByLabel("Review summary").fill("Reviewed the synthetic scale.");
     await page.getByRole("button", { name: "Confirm Candidate Melody" }).click();
     await expect(page.getByTestId("step-status-2")).toHaveText("Confirmed");
 

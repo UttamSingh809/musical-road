@@ -1,6 +1,6 @@
 # Audio-to-Musical-Road Frontend
 
-Vite + React + TypeScript local workbench for the M11 backend API.
+Vite + React + TypeScript workbench for the Audio-to-Musical-Road backend API.
 
 ## Setup
 
