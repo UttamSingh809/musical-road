@@ -5,11 +5,12 @@ from datetime import timezone
 from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 from ezdxf.document import CREATED_BY_EZDXF, WRITTEN_BY_EZDXF, Drawing
 from ezdxf.entities.mtext import MText
+from ezdxf.enums import TextEntityAlignment
 from ezdxf.filemanagement import new as new_dxf_document
 from ezdxf.lldxf.tagwriter import TagWriter
 
@@ -168,23 +169,116 @@ def write_dxf(
     if "PROPOSAL_TRANSITION" not in layers:
         layers.add("PROPOSAL_TRANSITION")
 
-    # ---- Set up the PROPOSAL layer with banner and metadata text ----
-    # We add entities to the PROPOSAL layer.
+    # Additional PROPOSAL* layers for framing / labels
+    for extra_layer in ("PROPOSAL_FRAME", "PROPOSAL_LABELS"):
+        if extra_layer not in layers:
+            layers.add(extra_layer)
 
-    # Text entity at (0, 0) with the safety banner
+    total_length_m = (
+        layout.total_length_m if layout is not None and layout.total_length_m > 0 else 0.0
+    )
+    if total_length_m == 0.0 and layout is not None:
+        total_length_m = layout.total_length_m
+
+    # Lane boundary reference lines
+    if "PROPOSAL_FRAME" not in layers:
+        layers.add("PROPOSAL_FRAME")
+    modelspace.add_line(
+        start=(0.0, 0.5, 0.0),
+        end=(total_length_m, 0.5, 0.0),
+        dxfattribs={"layer": "PROPOSAL_FRAME"},
+    )
+    modelspace.add_line(
+        start=(0.0, -0.5, 0.0),
+        end=(total_length_m, -0.5, 0.0),
+        dxfattribs={"layer": "PROPOSAL_FRAME"},
+    )
+
+    # Header annotations above the groove strip
     banner_text = get_safety_banner()
+    modelspace.add_text(
+        "Audio-to-Musical-Road Proposal Layout (Theoretical Only)",
+        dxfattribs={
+            "layer": PROPOSAL_LAYER,
+            "height": 0.42,
+            "insert": (0.0, 1.90),
+            "rotation": 0.0,
+        },
+    )
     modelspace.add_text(
         banner_text,
         dxfattribs={
             "layer": PROPOSAL_LAYER,
-            "height": 0.1,
-            "insert": (0.0, 0.0),
+            "height": 0.28,
+            "insert": (0.0, 1.25),
             "rotation": 0.0,
         },
     )
-    # Text entity at (0, -0.5) with reviewer metadata
-    # The acknowledgment fields are provided by the caller. We embed the
-    # reviewer name, role, and datetime in the text.
+
+    # Per-segment labels above the lane
+    if layout is not None:
+        for segment in layout.segments:
+            span = segment.end_chainage_m - segment.start_chainage_m
+            if span < 1.0:
+                continue
+            cx = (segment.start_chainage_m + segment.end_chainage_m) / 2.0
+            freq_hz = round(segment.event.pitch_hz)
+            pitch_mm = segment.repetition_distance_m * 1000.0
+            label = (
+                f"{segment.segment_id} | {freq_hz} Hz | "
+                f"{pitch_mm:.1f} mm | {len(segment.grooves)} grooves"
+            )
+            text_entity: Any = modelspace.add_text(
+                label,
+                dxfattribs={
+                    "layer": "PROPOSAL_LABELS",
+                    "height": 0.20,
+                    "insert": (cx, 0.75),
+                    "rotation": 0.0,
+                },
+            )
+            text_entity.set_placement((cx, 0.75), align=TextEntityAlignment.MIDDLE_CENTER)
+
+    # Chainage ruler below the lane
+    modelspace.add_line(
+        start=(0.0, -0.90, 0.0),
+        end=(total_length_m, -0.90, 0.0),
+        dxfattribs={"layer": "PROPOSAL_LABELS"},
+    )
+    # auto-scaled major ticks
+    import math as _math
+
+    if total_length_m > 0:
+        target = total_length_m / 7.0
+        magnitude = 10 ** _math.floor(_math.log10(target))
+        candidates = (magnitude, 2 * magnitude, 5 * magnitude, 10 * magnitude)
+        tick_interval = min(candidates, key=lambda iv: abs(total_length_m / iv - 7))
+    else:
+        tick_interval = 1.0
+    i = 0
+    while True:
+        chainage = i * tick_interval
+        if chainage > total_length_m + 1e-9:
+            break
+        modelspace.add_line(
+            start=(chainage, -0.90, 0.0),
+            end=(chainage, -1.05, 0.0),
+            dxfattribs={"layer": "PROPOSAL_LABELS"},
+        )
+        ruler_text: Any = modelspace.add_text(
+            f"{chainage:g} m",
+            dxfattribs={
+                "layer": "PROPOSAL_LABELS",
+                "height": 0.20,
+                "insert": (chainage, -1.25),
+                "rotation": 0.0,
+            },
+        )
+        if chainage != 0.0:
+            ruler_text.set_placement((chainage, -1.25), align=TextEntityAlignment.TOP_CENTER)
+        i += 1
+
+    # Footer reviewer acknowledgment
     reviewer_line = (
         f"Reviewer: {acknowledgment.reviewer_name} "
         f"({acknowledgment.reviewer_role}), "
@@ -194,8 +288,8 @@ def write_dxf(
         reviewer_line,
         dxfattribs={
             "layer": PROPOSAL_LAYER,
-            "height": 0.08,
-            "insert": (0.0, -0.5),
+            "height": 0.24,
+            "insert": (0.0, -1.75),
             "rotation": 0.0,
         },
     )
