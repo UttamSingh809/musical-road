@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api";
+import { formatHzWithNote } from "../lib/notes";
 import type { AdvisorResponse, CandidateMelody } from "../types";
 import { Badge, Metric, Notice } from "../ui";
 
@@ -74,7 +75,7 @@ export function FeasibilityAdvisor({
       {report !== null && (
         <>
           <div className="metric-grid">
-            <Metric label="Maximum pitch" value={`${report.max_pitch_hz.toFixed(2)} Hz`} />
+            <Metric label="Maximum pitch" value={formatHzWithNote(report.max_pitch_hz)} />
             <Metric
               label="Minimum repetition distance"
               value={`${report.min_repetition_distance_mm.toFixed(2)} mm`}
@@ -106,7 +107,7 @@ export function FeasibilityAdvisor({
                   {note.status}
                 </Badge>
                 {" — "}
-                {note.pitch_hz.toFixed(2)} Hz, {note.repetition_distance_mm.toFixed(2)} mm
+                {formatHzWithNote(note.pitch_hz)}, {note.repetition_distance_mm.toFixed(2)} mm
               </li>
             ))}
           </ul>

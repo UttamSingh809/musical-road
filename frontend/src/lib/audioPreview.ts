@@ -16,6 +16,7 @@ export async function playMelodyEvents(
   events: PreviewEvent[],
   options: {
     onNoteChange?: (index: number | null) => void;
+    onProgress?: (timeS: number | null) => void;
     onPlaybackEnd?: () => void;
     playbackRate?: number;
   } = {},
@@ -37,11 +38,17 @@ export async function playMelodyEvents(
     const oscillators: OscillatorNode[] = [];
     const timers: number[] = [];
     let stopped = false;
+    let animationFrame: number | null = null;
+    let baseTime = 0;
 
     const stop = () => {
       if (stopped) return;
       stopped = true;
       timers.forEach((timer) => window.clearTimeout(timer));
+      if (animationFrame !== null) {
+        window.cancelAnimationFrame(animationFrame);
+        animationFrame = null;
+      }
       oscillators.forEach((oscillator) => {
         try {
           oscillator.stop();
@@ -50,10 +57,19 @@ export async function playMelodyEvents(
         }
       });
       options.onNoteChange?.(null);
+      options.onProgress?.(null);
       void context.close();
     };
 
-    const baseTime = context.currentTime + 0.05;
+    const reportProgress = () => {
+      if (stopped) return;
+      options.onProgress?.(Math.max(0, context.currentTime - baseTime) * playbackRate);
+      animationFrame = window.requestAnimationFrame(reportProgress);
+    };
+
+    baseTime = context.currentTime + 0.05;
+    options.onProgress?.(0);
+    animationFrame = window.requestAnimationFrame(reportProgress);
     let totalDurationS = 0;
 
     events.forEach((event, index) => {

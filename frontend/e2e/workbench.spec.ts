@@ -116,20 +116,30 @@ test("confirm compile reproduce and keep DXF blocked without acknowledgment", as
 test("manual melody mode compiles and reproduces", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("tab", { name: "Manual Melody" }).click();
+  await expect(page.getByTestId("step-status-2")).toHaveText("Skipped (manual)");
   await page.getByRole("button", { name: "Load G4-A4-B4-C5 Test Scale" }).click();
   await expect(page.getByLabel("Pitch Hz row 1")).toHaveValue("392");
 
   await page.getByRole("button", { name: "Compile Proposal" }).click();
   await expect(page.getByText("PROPOSAL COMPILED", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Proposal preview", { exact: true })).toBeVisible();
+  const preview = page.locator(".preview-canvas");
+  const zoomFive = page.getByRole("button", { name: "Zoom 5×" });
+  await zoomFive.click();
+  await expect(zoomFive).toHaveAttribute("aria-pressed", "true");
+  expect(await preview.evaluate((element: HTMLDivElement) => element.scrollWidth))
+    .toBeGreaterThan(await preview.evaluate((element: HTMLDivElement) => element.clientWidth));
+  await page.getByRole("button", { name: "Zoom 1×" }).click();
   await expect(page.getByText("No groove pitches are available for playback.")).toHaveCount(0);
   const playCompiled = page.getByRole("button", { name: "Play Compiled Pitches" });
   await expect(playCompiled).toBeEnabled();
   await playCompiled.click();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect(page.locator(".preview-playhead-overlay")).toBeVisible();
   await expect(page.getByRole("button", { name: "Play Compiled Pitches" })).toBeEnabled({
     timeout: 10_000,
   });
+  await expect(page.locator(".preview-playhead-overlay")).toHaveCount(0);
   await page.getByRole("button", { name: "Verify Reproducibility" }).click();
   await expect(page.getByText("MATCHED", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 });
@@ -152,6 +162,9 @@ test("manual melody rest preservation extends the layout and remains playable", 
   expect(packedResponse.ok()).toBe(true);
   const packed = (await packedResponse.json()) as { total_length_m: number };
 
+  const zoomFive = page.getByRole("button", { name: "Zoom 5×" });
+  await zoomFive.click();
+  await expect(zoomFive).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Preserve musical rests (ungrooved gaps)").check();
   const preservedResponsePromise = page.waitForResponse((response) =>
     compileResponseMatches(response.url(), response.request().method()),
@@ -162,6 +175,10 @@ test("manual melody rest preservation extends the layout and remains playable", 
   const preserved = (await preservedResponse.json()) as { total_length_m: number };
 
   expect(preserved.total_length_m - packed.total_length_m).toBeGreaterThan(4);
+  await expect(page.getByRole("button", { name: "Zoom 1×" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(page.getByText("Preserved", { exact: true })).toBeVisible();
   await expect(page.getByText("No groove pitches are available for playback.")).toHaveCount(0);
   const playCompiled = page.getByRole("button", { name: "Play Compiled Pitches" });
@@ -254,4 +271,68 @@ test("transposing a confirmed audio candidate requires a fresh confirmation", as
   } finally {
     if (existsSync(wavPath)) rmSync(wavPath);
   }
+});
+
+test("theme and progress rail track the confirmed compile and matched gates", async ({ page }) => {
+  const wavPath = join(tmpdir(), `musical-road-e2e-progress-${Date.now()}.wav`);
+  writeSineScaleWav(wavPath);
+  try {
+    await page.addInitScript(() => window.localStorage.setItem("amr-theme", "light"));
+    await page.goto("/");
+
+    const safetyNotice = page.getByText(
+      "Theoretical proposal only — not a construction specification.",
+      { exact: true },
+    ).first();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(safetyNotice).toBeVisible();
+    await page.getByRole("button", { name: "Switch to Blueprint Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(safetyNotice).toBeVisible();
+    await page.getByRole("button", { name: "Switch to Drafting Light" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(safetyNotice).toBeVisible();
+
+    await page.getByLabel("Audio file").setInputFiles(wavPath);
+    await page.getByRole("button", { name: "Transcribe Audio" }).click();
+    await expect(page.getByText("UNCONFIRMED CANDIDATE", { exact: true }).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await page.getByLabel("Reviewer Name (--as)").fill("Progress E2E Reviewer");
+    await page.getByLabel("Review Summary (--note)").fill("Reviewed the synthetic scale.");
+    await page.getByRole("button", { name: "Confirm Candidate Melody" }).click();
+    await expect(page.getByTestId("step-status-2")).toHaveText("Confirmed");
+
+    await page.getByRole("button", { name: "Compile Proposal" }).click();
+    await expect(page.getByTestId("step-status-3")).toHaveText("Compiled", {
+      timeout: 30_000,
+    });
+    await page.getByRole("button", { name: "Verify Reproducibility" }).click();
+    await expect(page.getByTestId("step-status-4")).toHaveText("Matched", {
+      timeout: 30_000,
+    });
+  } finally {
+    if (existsSync(wavPath)) rmSync(wavPath);
+  }
+});
+
+test("manual piano roll labels notes and marks the 30 mm ceiling", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Manual Melody" }).click();
+  await page.getByRole("button", { name: "Load G4-A4-B4-C5 Test Scale" }).click();
+  await page.getByLabel("Pitch Hz row 1").fill("659.25");
+
+  const pianoRoll = page.getByRole("img", {
+    name: "Melody pitch over time and 30 mm repetition-distance limit",
+  });
+  await expect(pianoRoll).toBeVisible();
+  await expect(page.getByText("30 mm limit · 556 Hz @ 60 km/h")).toBeVisible();
+  await expect(page.getByText("659.3 Hz · E5", { exact: true })).toBeVisible();
+  await expect(pianoRoll.locator(".piano-note-bar[data-constraint='violation']")).toHaveCount(1);
+
+  const advisor = page.getByRole("region", { name: "Feasibility Advisor" });
+  const applyTranspose = advisor.getByRole("button", { name: /Apply Suggested Transpose/ });
+  await expect(applyTranspose).toBeVisible({ timeout: 10_000 });
+  await applyTranspose.click();
+  await expect(pianoRoll.locator(".piano-note-bar[data-constraint='violation']")).toHaveCount(0);
 });

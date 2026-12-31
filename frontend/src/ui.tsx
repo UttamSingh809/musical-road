@@ -144,7 +144,7 @@ export function Stage({
   children: ReactNode;
 }) {
   return (
-    <section className="stage" aria-labelledby={`stage-${number}-title`}>
+    <section id={`stage-${number}`} className="stage" aria-labelledby={`stage-${number}-title`}>
       <header className="stage-header">
         <span className="stage-number" aria-hidden="true">
           {String(number).padStart(2, "0")}
@@ -160,10 +160,78 @@ export function Stage({
   );
 }
 
+export type WorkflowStatus =
+  | "Locked"
+  | "Ready"
+  | "Unconfirmed"
+  | "Confirmed"
+  | "Compiled"
+  | "Matched"
+  | "Skipped (manual)";
+
+interface WorkflowStep {
+  number: 1 | 2 | 3 | 4;
+  label: string;
+  status: WorkflowStatus;
+  unlocked: boolean;
+}
+
+export function WorkflowProgress({ steps }: { steps: WorkflowStep[] }) {
+  return (
+    <nav className="workflow-progress" aria-label="Workflow progress">
+      <ol>
+        {steps.map((step, index) => (
+          <li key={step.number}>
+            <button
+              type="button"
+              className="workflow-step"
+              disabled={!step.unlocked}
+              data-status={step.status.toLowerCase().replaceAll(" ", "-").replace(/[()]/g, "")}
+              onClick={() =>
+                document.getElementById(`stage-${step.number}`)?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "start",
+                })
+              }
+            >
+              <span className="workflow-step-index">{step.number}</span>
+              <span className="workflow-step-label">{step.label}</span>
+              <span
+                className="workflow-step-status"
+                data-testid={`step-status-${step.number}`}
+              >
+                {step.status}
+              </span>
+            </button>
+            {index < steps.length - 1 && (
+              <span className="workflow-connector" aria-hidden="true">
+                →
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 type Theme = "light" | "dark";
 
 function readTheme(): Theme {
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  if (document.documentElement.dataset.theme === "dark") {
+    return "dark";
+  }
+  try {
+    if (window.localStorage.getItem("amr-theme") === "dark") {
+      return "dark";
+    }
+    if (window.localStorage.getItem("amr-theme") === "light") {
+      return "light";
+    }
+  } catch {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export function ThemeToggle() {
@@ -183,12 +251,13 @@ export function ThemeToggle() {
   return (
     <button
       type="button"
-      className="icon-button"
+      className="theme-toggle"
       onClick={toggle}
-      aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-      title="Toggle theme"
+      aria-label={`Switch to ${theme === "dark" ? "Drafting Light" : "Blueprint Dark"}`}
+      title={`Switch to ${theme === "dark" ? "Drafting Light" : "Blueprint Dark"}`}
     >
-      {theme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+      {theme === "dark" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
+      <span>{theme === "dark" ? "Blueprint Dark" : "Drafting Light"}</span>
     </button>
   );
 }

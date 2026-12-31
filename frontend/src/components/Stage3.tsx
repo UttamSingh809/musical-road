@@ -147,6 +147,7 @@ export function Stage3({
   const [speedDriftPercent, setSpeedDriftPercent] = useState(100);
   const [clientError, setClientError] = useState<string | null>(null);
   const [compiledPlayback, setCompiledPlayback] = useState<PreviewStopHandle | null>(null);
+  const [playbackTimeS, setPlaybackTimeS] = useState<number | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [grooveEvents, setGrooveEvents] = useState<Array<{
     pitch_hz: number;
@@ -165,6 +166,7 @@ export function Stage3({
   useEffect(() => {
     compiledPlayback?.stop();
     setCompiledPlayback(null);
+    setPlaybackTimeS(null);
     setGrooveEvents(null);
     setPlaybackError(null);
     if (compile === null) return;
@@ -241,7 +243,11 @@ export function Stage3({
     }
     const result = await playMelodyEvents(grooveEvents, {
       playbackRate: speedDriftPercent / 100,
-      onPlaybackEnd: () => setCompiledPlayback(null),
+      onProgress: setPlaybackTimeS,
+      onPlaybackEnd: () => {
+        setCompiledPlayback(null);
+        setPlaybackTimeS(null);
+      },
     });
     if (result.handle === undefined) {
       setPlaybackError(result.error);
@@ -260,6 +266,12 @@ export function Stage3({
   ) : (
     <Badge tone="muted">LOCKED</Badge>
   );
+  const compiledDurationS =
+    compile === null ? 0 : compile.total_length_m / (compile.speed_kmh / 3.6);
+  const playheadProgress =
+    playbackTimeS === null || compiledDurationS <= 0
+      ? null
+      : playbackTimeS / compiledDurationS;
 
   return (
     <Stage
@@ -461,7 +473,11 @@ export function Stage3({
                     <h3>Proposal preview</h3>
                     <Badge tone="muted">SVG</Badge>
                   </div>
-                  <PreviewSvg svg={svg} />
+                  <PreviewSvg
+                    svg={svg}
+                    resetKey={compile.project_hash}
+                    playheadProgress={playheadProgress}
+                  />
                 </div>
               </>
             ) : (

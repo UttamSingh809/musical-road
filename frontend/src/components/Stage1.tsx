@@ -2,10 +2,12 @@ import { FileMusic, Hash } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { playMelodyEvents, type PreviewStopHandle } from "../lib/audioPreview";
+import { formatHzWithNote } from "../lib/notes";
 import type { ApiFailure, CandidateMelody, Inspection } from "../types";
 import { formatBytes, formatConfidence, formatSeconds, truncateHash } from "../utils";
 import { Badge, EmptyState, Metric, Notice, Stage } from "../ui";
 import { FeasibilityAdvisor } from "./FeasibilityAdvisor";
+import { PianoRoll } from "./PianoRoll";
 
 const ACCEPT = ".wav,.flac,.ogg,.oga,.mp3,.m4a,.aif,.aiff";
 
@@ -365,30 +367,37 @@ function CandidatePanel({
             <p>The estimator returned no events above the configured thresholds.</p>
           </EmptyState>
         ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Index</th>
-                  <th scope="col">Start (s)</th>
-                  <th scope="col">Duration (s)</th>
-                  <th scope="col">Pitch (Hz)</th>
-                  <th scope="col">Confidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((event, index) => (
-                  <tr key={event.id} className={activeNoteIndex === index ? "active-note-row" : undefined}>
-                    <td className="mono">{index + 1}</td>
-                    <td className="mono">{event.start_time_s.toFixed(3)}</td>
-                    <td className="mono">{event.duration_s.toFixed(3)}</td>
-                    <td className="mono">{event.pitch_hz.toFixed(2)}</td>
-                    <td className="mono">{formatConfidence(event.confidence)}</td>
+          <>
+            <PianoRoll
+              events={events}
+              speedKmh={speedKmh}
+              activeNoteIndex={activeNoteIndex}
+            />
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Index</th>
+                    <th scope="col">Start (s)</th>
+                    <th scope="col">Duration (s)</th>
+                    <th scope="col">Pitch (Hz) · Note</th>
+                    <th scope="col">Confidence</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {events.map((event, index) => (
+                    <tr key={event.id} className={activeNoteIndex === index ? "active-note-row" : undefined}>
+                      <td className="mono">{index + 1}</td>
+                      <td className="mono">{event.start_time_s.toFixed(3)}</td>
+                      <td className="mono">{event.duration_s.toFixed(3)}</td>
+                      <td className="mono">{formatHzWithNote(event.pitch_hz)}</td>
+                      <td className="mono">{formatConfidence(event.confidence)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         <p className="hint">
           <Hash size={13} aria-hidden="true" /> Candidate hashes are produced only after Stage 2.

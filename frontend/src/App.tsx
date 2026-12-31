@@ -8,7 +8,7 @@ import { Stage3 } from "./components/Stage3";
 import { Stage4 } from "./components/Stage4";
 import { ManualMelody } from "./components/ManualMelody";
 import type { ApiFailure, CandidateMelody, Stage, WorkbenchState } from "./types";
-import { ThemeToggle } from "./ui";
+import { ThemeToggle, WorkflowProgress, type WorkflowStatus } from "./ui";
 
 type TranscribeInput = {
   file: File;
@@ -246,6 +246,55 @@ export default function App() {
   const stageFailure = (stage: Stage): ApiFailure | null =>
     failure !== null && failure.stage === stage ? failure.failure : null;
 
+  const manualReady = mode === "manual" && (manualMelody?.events.length ?? 0) > 0;
+  const compileReady =
+    mode === "manual"
+      ? manualReady
+      : state.confirmed !== null && state.runId !== null;
+  const stepStatuses: Array<{
+    number: 1 | 2 | 3 | 4;
+    label: string;
+    status: WorkflowStatus;
+    unlocked: boolean;
+  }> = [
+    {
+      number: 1,
+      label: "Ingest",
+      status: mode === "audio" && state.candidate !== null ? "Unconfirmed" : "Ready",
+      unlocked: true,
+    },
+    {
+      number: 2,
+      label: "Confirm",
+      status:
+        mode === "manual"
+          ? "Skipped (manual)"
+          : state.confirmed !== null
+            ? "Confirmed"
+            : state.candidate !== null
+              ? "Unconfirmed"
+              : "Locked",
+      unlocked: mode === "audio" && state.candidate !== null,
+    },
+    {
+      number: 3,
+      label: "Compile",
+      status: state.compile !== null ? "Compiled" : compileReady ? "Ready" : "Locked",
+      unlocked: compileReady,
+    },
+    {
+      number: 4,
+      label: "Verify & DXF",
+      status:
+        state.reproduce?.matched === true
+          ? "Matched"
+          : state.compile !== null
+            ? "Ready"
+            : "Locked",
+      unlocked: state.compile !== null,
+    },
+  ];
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -288,6 +337,7 @@ export default function App() {
             Requires professional civil, traffic, acoustics, and safety engineering review.
           </p>
         </div>
+        <WorkflowProgress steps={stepStatuses} />
       </header>
 
       <main className="workbench">
@@ -334,7 +384,7 @@ export default function App() {
             />
           </>
         ) : (
-          <section className="stage" aria-labelledby="manual-melody-title">
+          <section id="stage-1" className="stage" aria-labelledby="manual-melody-title">
             <header className="stage-header">
               <span className="stage-number" aria-hidden="true">01</span>
               <div className="stage-heading">

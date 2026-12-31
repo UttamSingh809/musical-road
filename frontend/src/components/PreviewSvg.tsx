@@ -1,23 +1,27 @@
-import { Maximize, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
-const MIN_SCALE = 0.2;
-const MAX_SCALE = 4;
+const ZOOM_LEVELS = [1, 5, 12] as const;
+const SVG_WIDTH = 1200;
+const ROAD_LEFT = 48;
+const ROAD_WIDTH = 1104;
+const ROAD_TOP = 166;
+const ROAD_BOTTOM = 256;
+const ROAD_CENTER = 210 / 360;
 
-interface View {
-  x: number;
-  y: number;
-  k: number;
+type ZoomLevel = (typeof ZOOM_LEVELS)[number];
+
+interface PreviewSvgProps {
+  svg: string | null;
+  resetKey?: string | null;
+  playheadProgress?: number | null;
 }
 
-const IDENTITY: View = { x: 0, y: 0, k: 1 };
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-export function PreviewSvg({ svg }: { svg: string | null }) {
-  const [view, setView] = useState<View>(IDENTITY);
+export function PreviewSvg({
+  svg,
+  resetKey = null,
+  playheadProgress = null,
+}: PreviewSvgProps) {
+  const [zoom, setZoom] = useState<ZoomLevel>(1);
   const drag = useRef<{
     startX: number;
     startY: number;
@@ -27,97 +31,70 @@ export function PreviewSvg({ svg }: { svg: string | null }) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setView(IDENTITY);
-  }, [svg]);
+    setZoom(1);
+  }, [resetKey, svg]);
 
   useEffect(() => {
     const element = containerRef.current;
-    if (element === null) {
-      return;
-    }
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
-      setView((current) => ({
-        ...current,
-        k: clamp(current.k * factor, MIN_SCALE, MAX_SCALE),
-      }));
-    };
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => element.removeEventListener("wheel", onWheel);
-  }, []);
+    if (element === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      element.scrollLeft = 0;
+      element.scrollTop =
+        zoom === 1
+          ? 0
+          : Math.max(0, element.scrollHeight * ROAD_CENTER - element.clientHeight / 2);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [resetKey, svg, zoom]);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (svg === null) {
-      return;
-    }
+    if (svg === null || zoom === 1 || event.target instanceof HTMLButtonElement) return;
     drag.current = {
       startX: event.clientX,
       startY: event.clientY,
-      originX: view.x,
-      originY: view.y,
+      originX: event.currentTarget.scrollLeft,
+      originY: event.currentTarget.scrollTop,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag.current === null) {
-      return;
-    }
-    const state = drag.current;
-    setView((current) => ({
-      ...current,
-      x: state.originX + event.clientX - state.startX,
-      y: state.originY + event.clientY - state.startY,
-    }));
+    if (drag.current === null) return;
+    event.currentTarget.scrollLeft =
+      drag.current.originX - (event.clientX - drag.current.startX);
+    event.currentTarget.scrollTop =
+      drag.current.originY - (event.clientY - drag.current.startY);
   };
 
   const endDrag = (event: PointerEvent<HTMLDivElement>) => {
     drag.current = null;
-    event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
+
+  const playheadX =
+    playheadProgress === null
+      ? null
+      : ROAD_LEFT + Math.max(0, Math.min(1, playheadProgress)) * ROAD_WIDTH;
 
   return (
     <div className="preview-shell">
       <div className="preview-toolbar">
-        <span className="preview-hint">Drag to pan · Scroll to zoom</span>
-        <div className="preview-actions">
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setView((current) => ({ ...current, k: clamp(current.k * 1.2, MIN_SCALE, MAX_SCALE) }))}
-            aria-label="Zoom in"
-            title="Zoom in"
-          >
-            <ZoomIn size={15} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setView((current) => ({ ...current, k: clamp(current.k / 1.2, MIN_SCALE, MAX_SCALE) }))}
-            aria-label="Zoom out"
-            title="Zoom out"
-          >
-            <ZoomOut size={15} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setView(IDENTITY)}
-            aria-label="Reset view"
-            title="Reset view"
-          >
-            <RotateCcw size={15} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setView({ ...IDENTITY, k: 1.5 })}
-            aria-label="Fit preview"
-            title="Fit preview"
-          >
-            <Maximize size={15} aria-hidden="true" />
-          </button>
+        <span className="preview-hint">Road-strip zoom</span>
+        <div className="zoom-control" role="group" aria-label="Road-strip zoom">
+          {ZOOM_LEVELS.map((level) => (
+            <button
+              key={level}
+              type="button"
+              className="zoom-option"
+              aria-pressed={zoom === level}
+              aria-label={`Zoom ${level}×`}
+              onClick={() => setZoom(level)}
+            >
+              {level}×
+            </button>
+          ))}
         </div>
       </div>
 
@@ -128,28 +105,38 @@ export function PreviewSvg({ svg }: { svg: string | null }) {
       ) : (
         <div
           ref={containerRef}
-          className="preview-canvas"
-          style={{ touchAction: "none" }}
+          className={`preview-canvas${zoom > 1 ? " preview-canvas-zoomed" : ""}`}
+          style={{ touchAction: zoom > 1 ? "none" : "auto" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
         >
-          <div
-            className="preview-inner"
-            style={{
-              transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
-            }}
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
+          <div className="preview-inner" style={{ width: `${zoom * 100}%` }}>
+            <div className="preview-svg-content" dangerouslySetInnerHTML={{ __html: svg }} />
+            {playheadX !== null && (
+              <svg
+                className="preview-playhead-overlay"
+                viewBox={`0 0 ${SVG_WIDTH} 360`}
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <line
+                  className="preview-playhead"
+                  x1={playheadX}
+                  y1={ROAD_TOP}
+                  x2={playheadX}
+                  y2={ROAD_BOTTOM}
+                />
+              </svg>
+            )}
+          </div>
         </div>
       )}
 
       <div className="preview-footer">
-        <span className="mono">Zoom {Math.round(view.k * 100)}%</span>
-        <span className="preview-safety">
-          Proposal review medium — not for construction.
-        </span>
+        <span className="mono">Zoom {zoom}×</span>
+        <span className="preview-safety">Proposal review medium — not for construction.</span>
       </div>
     </div>
   );

@@ -3,7 +3,9 @@ import { useState, type FormEvent } from "react";
 
 import { FeasibilityAdvisor } from "./FeasibilityAdvisor";
 import type { CandidateEvent, CandidateMelody } from "../types";
+import { formatHzWithNote } from "../lib/notes";
 import { Notice } from "../ui";
+import { PianoRoll } from "./PianoRoll";
 
 interface ManualMelodyProps {
   melody: CandidateMelody | null;
@@ -141,6 +143,8 @@ export function ManualMelody({ melody, speedKmh, onChange }: ManualMelodyProps) 
           </button>
         </div>
 
+        {events.length > 0 && <PianoRoll events={events} speedKmh={speedKmh} />}
+
         {events.length === 0 ? (
           <Notice tone="info" title="No manual notes yet">
             <p>Load the test scale or add a row to begin.</p>
@@ -151,7 +155,7 @@ export function ManualMelody({ melody, speedKmh, onChange }: ManualMelodyProps) 
               <thead>
                 <tr>
                   <th scope="col">Index</th>
-                  <th scope="col">Pitch (Hz)</th>
+                  <th scope="col">Pitch (Hz) · Note</th>
                   <th scope="col">Start (s)</th>
                   <th scope="col">Duration (s)</th>
                   <th scope="col"><span className="visually-hidden">Remove</span></th>
@@ -172,6 +176,9 @@ export function ManualMelody({ melody, speedKmh, onChange }: ManualMelodyProps) 
                           value={event.pitch_hz}
                           onChange={(change) => updateEvent(index, "pitch_hz", Number(change.currentTarget.value))}
                         />
+                        <span className="manual-pitch-label mono">
+                          {formatHzWithNote(event.pitch_hz)}
+                        </span>
                         <div className="manual-pitch-buttons">
                           <button
                             type="button"
