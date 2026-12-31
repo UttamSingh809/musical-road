@@ -82,6 +82,26 @@ uv run road doctor
 
 `--preserve-rests` is optional and retains eligible inter-note silence as ungrooved stretches. For a manually authored melody, compile the melody CSV or JSON directly; transcription confirmation applies to transcribed candidates.
 
+## CLI Reference
+
+| Command | Purpose |
+|---|---|
+| `road version` | Print installed package version |
+| `road doctor` | Run environment and health checks |
+| `road melody validate` | Validate a melody CSV/JSON file |
+| `road transcribe` | Transcribe audio into an unconfirmed candidate melody |
+| `road melody confirm` | Confirm a transcribed candidate melody with hash record |
+| `road compile` | Compile a melody into theoretical groove layout (`--preserve-rests` optional) |
+| `road optimize` | Optimize design parameters against constraints |
+| `road export` | Export project artifacts (including proposal-only DXF) |
+| `road reproduce` | Verify deterministic reproduction of a `project.json` |
+| `road serve` | Launch the local FastAPI workbench backend |
+| `road validation sensitivity` | Run parameter sensitivity analysis |
+| `road validation uncertainty` | Run uncertainty propagation analysis |
+| `road validation benchmark` | Run reference benchmark suite |
+| `road validation fem-export` | Export finite-element adapter data |
+| `road validation report` | Generate validation summary report |
+
 ## Engineering features
 
 - Deterministic geometry compiler using SI quantities and recorded project provenance.

@@ -29,7 +29,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --extra web
 
       - name: Run ruff check
         run: uv run ruff check .
@@ -61,7 +61,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --extra web
 
       - name: Run tests
         run: uv run pytest -q
@@ -140,7 +140,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --extra web
 
       - name: Run all tests
         run: uv run pytest -q
